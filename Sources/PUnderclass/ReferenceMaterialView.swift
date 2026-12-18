@@ -10,6 +10,8 @@ struct ReferenceMaterialView: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openSettings) private var openSettings
     @State private var showsPlausibleRehearsalConfirmation = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var sourceCheck: InterviewSourceCheck?
     @State private var showsSupportingSources = false
     @State private var showsAnswerSettings = false
     @State private var showsEvidenceDetails = false
@@ -146,22 +148,21 @@ struct ReferenceMaterialView: View {
         VStack(alignment: .leading, spacing: 16) {
             interviewProgressSection
             interviewCurrentStepSection
+                .task(id: sourceInputs) { [inputs = sourceInputs] in
+                    guard let inputs else { return }
+                    sourceCheck = nil
+                    let result = await inputs.inspect()
+                    guard !Task.isCancelled else { return }
+                    sourceCheck = result
+                }
             issueSection
 
             interviewDisclosure(
-                title: "Optional supporting sources",
+                title: "Optional web sources",
                 detail: supportingSourcesSummary,
-                systemImage: "books.vertical",
+                systemImage: "globe",
                 isExpanded: $showsSupportingSources
             ) {
-                Text(
-                    "Add these only when they provide useful detail beyond the resume. The selected resume remains the primary career source."
-                )
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-                folderSection
                 webSourcesSection
             }
 
@@ -197,6 +198,9 @@ struct ReferenceMaterialView: View {
                 isExpanded: $showsSourceHandling
             ) {
                 assistantUsesSection
+                if let snapshot = controller.referenceLibraryState.snapshot {
+                    folderMetrics(snapshot)
+                }
                 documentSection
                 privacyNote
             }
@@ -279,14 +283,17 @@ struct ReferenceMaterialView: View {
                         .foregroundStyle(interviewReadinessColor)
                     Text(interviewReadinessTitle)
                         .font(.title2.weight(.semibold))
-                    Text(interviewReadinessDetail)
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if let detail = interviewReadinessDetail {
+                        Text(detail)
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
 
             Divider()
+            interviewSources
             interviewCurrentStepControls
         }
         .padding(20)
@@ -302,7 +309,7 @@ struct ReferenceMaterialView: View {
 
     @ViewBuilder
     private var interviewCurrentStepControls: some View {
-        switch controller.interviewPreparationReadiness {
+        switch preparationStep {
         case .unavailable:
             HStack {
                 Label(
@@ -346,27 +353,10 @@ struct ReferenceMaterialView: View {
                 }
             }
 
-        case .needsResume:
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("PDF, RTF, or plain text")
-                        .font(.callout.weight(.semibold))
-                    Text(
-                        "You can add portfolio pages and project notes afterward."
-                    )
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(action: controller.chooseResumeFile) {
-                    Label("Choose Resume…", systemImage: "doc.badge.plus")
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-            }
+        case .needsResume, .needsUsableEvidence:
+            EmptyView()
 
         case .needsInterviewDescription, .needsEvidence:
-            selectedResumeRow
             interviewContextEditor
             if case let .failed(message) =
                 controller.referencePreparationState.phase
@@ -377,29 +367,19 @@ struct ReferenceMaterialView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
-            HStack(spacing: 10) {
-                Button(action: controller.prepareInterviewEvidence) {
-                    Label(
-                        controller.referencePreparationState.pack == nil
-                            ? "Prepare for Interview"
-                            : "Update Preparation",
-                        systemImage: "sparkles"
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(!controller.canPrepareInterviewEvidence)
-
-                Button("Add Supporting Sources…") {
-                    withAnimation {
-                        showsSupportingSources = true
-                    }
-                }
-                .controlSize(.large)
+            Button(action: controller.prepareInterviewEvidence) {
+                Label(
+                    controller.referencePreparationState.pack == nil
+                        ? "Prepare for Interview"
+                        : "Update Preparation",
+                    systemImage: "sparkles"
+                )
             }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(!controller.canPrepareInterviewEvidence)
 
         case .needsSourceReview:
-            selectedResumeRow
             if let summary = controller.referencePreparationState.pack?
                 .sourceManifest?.resolutionSummary
             {
@@ -408,41 +388,16 @@ struct ReferenceMaterialView: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 10) {
-                Button("Review Source Details") {
-                    withAnimation {
-                        showsEvidenceDetails = true
-                    }
+            Button("Review Source Details") {
+                withAnimation {
+                    showsEvidenceDetails = true
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                Button("Choose Another Resume…", action: controller.chooseResumeFile)
-                    .controlSize(.large)
             }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
 
-        case .needsUsableEvidence:
-            selectedResumeRow
+        case .ready:
             HStack(spacing: 10) {
-                Button("Choose Another Resume…", action: controller.chooseResumeFile)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                Button("Add Supporting Sources…") {
-                    withAnimation {
-                        showsSupportingSources = true
-                    }
-                }
-                .controlSize(.large)
-            }
-
-        case let .ready(cardCount):
-            selectedResumeRow
-            HStack(spacing: 10) {
-                Label(
-                    "\(cardCount) evidence \(cardCount == 1 ? "card" : "cards") · \(controller.assistantAnswerMode.title)",
-                    systemImage: "checkmark.seal.fill"
-                )
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(.green)
                 Spacer()
                 Button("Edit Description…") {
                     withAnimation {
@@ -462,45 +417,154 @@ struct ReferenceMaterialView: View {
         }
     }
 
-    private var selectedResumeRow: some View {
-        HStack(spacing: 11) {
-            Image(systemName: "doc.text.fill")
-                .font(.title3)
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(
-                    controller.referencePreparationState.resumeSource?
-                        .displayName ?? "No resume selected"
+    private var sourceInputs: InterviewSourceCheck.Inputs? {
+        guard scenePhase == .active, !controller.isListening,
+              !controller.syntheticInterviewState.isActive,
+              !controller.referencePreparationState.phase.isWorking
+        else { return nil }
+        return .init(
+            resume: controller.referencePreparationState.resumeSource,
+            library: controller.referenceLibraryState,
+            webSources: controller.referencePreparationState.webSources
+        )
+    }
+
+    private var preparationStep: InterviewPreparationReadiness {
+        let step = controller.interviewPreparationReadiness
+        switch step {
+        case .ready, .needsSourceReview, .needsUsableEvidence:
+            return sourcesVerified ? step : .needsEvidence
+        default:
+            return step
+        }
+    }
+
+    private var sourcesVerified: Bool {
+        controller.referenceLibraryState.phase != .scanning
+            && sourceCheck?.resume == .unchanged
+            && sourceCheck?.folderUnavailable == false
+    }
+
+    private var interviewSources: some View {
+        let state = controller.referencePreparationState
+        let library = controller.referenceLibraryState
+        return VStack(alignment: .leading, spacing: 10) {
+            if let resume = state.resumeSource {
+                sourceRow(
+                    "Resume", url: resume.fileURL, icon: "doc.text.fill",
+                    change: controller.chooseResumeFile, reveal: controller.revealResumeFile,
+                    remove: controller.clearResumeFile
                 )
-                .font(.body.weight(.semibold))
-                Text("Primary career source")
-                    .font(.caption)
+                .disabled(state.phase.isWorking || controller.isListening
+                    || controller.syntheticInterviewState.isActive)
+            } else if preparationStep == .needsResume {
+                Button("Choose Resume…", action: controller.chooseResumeFile)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+            } else {
+                Text("No resume selected")
+            }
+
+            if let folder = library.folderURL {
+                sourceRow(
+                    "Reference Folder", url: folder, icon: "folder.fill",
+                    change: controller.chooseReferenceFolder, reveal: controller.revealReferenceFolder,
+                    remove: controller.clearReferenceFolder,
+                    rescan: controller.rescanReferenceFolder
+                )
+            } else {
+                HStack {
+                    Label("No reference folder (optional)", systemImage: "folder")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Choose Folder…", action: controller.chooseReferenceFolder)
+                }
+            }
+
+            if let pack = state.pack {
+                Text("\(evidenceSummary) · Prepared \(pack.preparedAt.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(preparationStep.isReady ? Color.green : .primary)
+            } else {
+                Text("Evidence not prepared")
                     .foregroundStyle(.secondary)
             }
-            Spacer()
-            Button("Change…", action: controller.chooseResumeFile)
-            Menu {
-                Button(
-                    "Reveal in Finder",
-                    action: controller.revealResumeFile
-                )
-                Divider()
-                Button("Stop Using This Resume", role: .destructive) {
-                    controller.clearResumeFile()
+            if !state.phase.isWorking, !controller.isListening,
+               !controller.syntheticInterviewState.isActive {
+                if let sourceCheck {
+                    if sourceCheck.resume == .unavailable {
+                        sourceAlert("Resume missing or unavailable. Restore a local copy or choose another file.")
+                    } else if sourceCheck.resume == .changed {
+                        sourceAlert("Resume changed on disk. Review the description before preparing again.")
+                    }
+                    if library.phase == .scanning {
+                        Text("Indexing the reference folder…")
+                    } else if sourceCheck.folderUnavailable {
+                        sourceAlert("Reference folder unavailable. Rescan, change or remove it.")
+                    } else if library.snapshot?.documents.isEmpty == true {
+                        sourceAlert("No readable documents in the folder.")
+                    }
+                    if let limits = sourceCheck.limitSummary {
+                        sourceAlert(limits)
+                    }
+                } else {
+                    Text("Checking local sources…")
                 }
+            }
+        }
+        .font(.callout)
+    }
+
+    private func sourceAlert(_ message: String) -> some View {
+        Label(message, systemImage: "exclamationmark.triangle.fill")
+            .foregroundStyle(.orange)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func sourceRow(
+        _ title: String, url: URL, icon: String,
+        change: @escaping () -> Void, reveal: @escaping () -> Void,
+        remove: @escaping () -> Void, rescan: (() -> Void)? = nil
+    ) -> some View {
+        let path = (url.path as NSString).abbreviatingWithTildeInPath
+        return HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(title)
+                        .font(.body.weight(.semibold))
+                    if rescan != nil, controller.referenceLibraryState.phase == .ready,
+                       sourceCheck?.folderUnavailable == false,
+                       let snapshot = controller.referenceLibraryState.snapshot {
+                        Text("\(snapshot.documents.count) indexed · \(controller.referenceLibraryState.isWatching ? "watching" : "manual refresh")")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text(verbatim: path)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .help(path)
+            }
+            Spacer()
+            if let rescan {
+                Button("Rescan", action: rescan)
+            }
+            Button("Change…", action: change)
+                .accessibilityLabel("Change \(title)")
+            Button("Reveal in Finder", action: reveal)
+                .accessibilityLabel("Reveal \(title) in Finder")
+            Menu {
+                Button("Stop Using \(title)", role: .destructive, action: remove)
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
             .menuStyle(.borderlessButton)
             .frame(width: 28)
-            .help("More resume actions")
+            .help("More \(title) actions")
         }
-        .padding(11)
-        .background(
-            Color.secondary.opacity(0.075),
-            in: RoundedRectangle(cornerRadius: 10)
-        )
     }
 
     private var interviewContextEditor: some View {
@@ -508,7 +572,7 @@ struct ReferenceMaterialView: View {
             Text("Interview description")
                 .font(.body.weight(.semibold))
             Text(
-                "This is exactly what Answer Mirror uses. It starts with a simple description; AI can suggest a more specific version from the selected resume. Review or edit anything that does not fit. Spoken language is controlled separately under speech settings."
+                "Review or edit the description before preparing. Speech language is set separately."
             )
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -648,11 +712,11 @@ struct ReferenceMaterialView: View {
         guard controller.referencePreparationState.resumeSource != nil else {
             return 1
         }
-        return controller.isInterviewPreparationReady ? 3 : 2
+        return preparationStep.isReady ? 3 : 2
     }
 
     private var interviewReadinessTitle: String {
-        switch controller.interviewPreparationReadiness {
+        switch preparationStep {
         case .unavailable:
             controller.isLiveAssistantAvailable
                 ? "Add OpenAI for evidence preparation"
@@ -666,9 +730,15 @@ struct ReferenceMaterialView: View {
         case .needsInterviewDescription:
             "Describe the interview before preparing"
         case .needsEvidence:
-            controller.referencePreparationState.pack == nil
-                ? "Review the interview description, then prepare"
-                : "Update the prepared evidence"
+            if sourceCheck == nil || controller.referenceLibraryState.phase == .scanning {
+                "Checking interview sources"
+            } else if sourceCheck?.resume == .unavailable || sourceCheck?.folderUnavailable == true {
+                "Check your sources before preparing"
+            } else if controller.referencePreparationState.pack == nil {
+                "Review the interview description, then prepare"
+            } else {
+                "Update the prepared evidence"
+            }
         case .needsSourceReview:
             "One source conflict still needs your choice"
         case .needsUsableEvidence:
@@ -678,8 +748,8 @@ struct ReferenceMaterialView: View {
         }
     }
 
-    private var interviewReadinessDetail: String {
-        switch controller.interviewPreparationReadiness {
+    private var interviewReadinessDetail: String? {
+        switch preparationStep {
         case .unavailable:
             controller.isLiveAssistantAvailable
                 ? "Live suggestions are available. Preparing résumé evidence and supporting web sources still needs an OpenAI key."
@@ -689,26 +759,22 @@ struct ReferenceMaterialView: View {
         case .preparing:
             "The app is reading your sources, separating factual career material from preparation notes, and building concise evidence cards."
         case .needsResume:
-            "Choose the current resume you want to use. This keeps old drafts and interview notes from being treated as your work history."
-        case .needsInterviewDescription:
-            "The description field is empty. Add the exact interview context Answer Mirror should use; nothing else will be substituted for it."
-        case .needsEvidence:
-            controller.referencePreparationState.pack == nil
-                ? "Review the editable description below, then let the app organize the resume into useful interview evidence."
-                : "The resume, supporting sources, or interview description changed. Refresh the evidence before you start."
+            "PDF, RTF, or plain text"
+        case .needsInterviewDescription, .needsEvidence:
+            nil
         case .needsSourceReview:
             "The app could not safely decide which source should establish a candidate fact."
         case .needsUsableEvidence:
             "Try a more complete resume or add a portfolio or project source with concrete work details."
-        case let .ready(cardCount):
-            "Everything Answer Mirror needs is prepared. It will select from \(cardCount) grounded evidence \(cardCount == 1 ? "card" : "cards") during the interview."
+        case .ready:
+            nil
         }
     }
 
     private var interviewReadinessLabel: String {
-        switch controller.interviewPreparationReadiness {
+        switch preparationStep {
         case .ready:
-            "Everything is ready"
+            "Prepared"
         case .preparing:
             "Working"
         case .unavailable, .activeSession, .needsResume, .needsEvidence,
@@ -719,7 +785,7 @@ struct ReferenceMaterialView: View {
     }
 
     private var interviewReadinessIcon: String {
-        switch controller.interviewPreparationReadiness {
+        switch preparationStep {
         case .unavailable:
             "lock.fill"
         case .activeSession:
@@ -738,7 +804,7 @@ struct ReferenceMaterialView: View {
     }
 
     private var interviewReadinessColor: Color {
-        switch controller.interviewPreparationReadiness {
+        switch preparationStep {
         case .ready:
             .green
         case .needsSourceReview, .needsUsableEvidence:
@@ -752,33 +818,42 @@ struct ReferenceMaterialView: View {
     }
 
     private var supportingSourcesSummary: String {
-        let folderCount = controller.referenceLibraryState.snapshot?
-            .documents.count ?? 0
-        let webCount = controller.referencePreparationState.webSources.count
-        if folderCount == 0, webCount == 0 {
-            return "None added — the resume is enough to continue"
-        }
-        var parts: [String] = []
-        if folderCount > 0 {
-            parts.append("\(folderCount) folder \(folderCount == 1 ? "document" : "documents")")
-        }
-        if webCount > 0 {
-            parts.append("\(webCount) web \(webCount == 1 ? "page" : "pages")")
-        }
-        return parts.joined(separator: " · ")
+        let sources = controller.referencePreparationState.webSources
+        let unavailable = sources.filter { $0.status == .failed || $0.status == .keyRequired }.count
+        if unavailable > 0 { return "\(unavailable) of \(sources.count) unavailable" }
+        return sources.isEmpty ? "Add a public page" : "\(sources.count) added"
     }
 
     private var evidenceSummary: String {
         guard let pack = controller.referencePreparationState.pack else {
             return "Not prepared"
         }
+        if controller.referencePreparationState.phase.isWorking {
+            return "Updating…"
+        }
+        if controller.referencePreparationState.resumeSource == nil {
+            return "Out of date · no resume"
+        }
+        if sourceCheck?.resume == .changed { return "Out of date" }
+        if !sourcesVerified { return "Sources unverified" }
+        if !controller.isInterviewEvidenceCurrent {
+            let state = controller.referencePreparationState
+            let revision = ReferencePreparationDigest.localSourceRevision(
+                folderRevision: controller.referenceLibraryState.snapshot?.revision,
+                resumeSource: state.resumeSource
+            )
+            if pack.localReferenceRevision != revision {
+                return "Out of date · resume or folder changed"
+            }
+            if pack.webSourceRevision != ReferencePreparationDigest.webSourceRevision(state.webSources) {
+                return "Out of date · web sources changed"
+            }
+            return "Out of date · review description and update"
+        }
         if pack.sourceManifest?.requiresReview == true {
             return "Source review needed"
         }
-        if !controller.isInterviewEvidenceCurrent {
-            return "Out of date"
-        }
-        return "\(pack.enabledCardCount) of \(pack.cards.count) cards enabled"
+        return "Current · \(pack.enabledCardCount) of \(pack.cards.count) cards enabled"
     }
 
     private func revealDetailsNeededForCurrentInterviewState(
@@ -875,15 +950,21 @@ struct ReferenceMaterialView: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
                 Picker("Answer mode", selection: answerModeBinding) {
-                    Text("Grounded").tag(AssistantAnswerMode.grounded)
-                    Text("Plausible rehearsal")
-                        .tag(AssistantAnswerMode.plausibleRehearsal)
+                    ForEach(AssistantAnswerMode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .disabled(
                     controller.isListening
                         || controller.syntheticInterviewState.isActive
                 )
+
+                if controller.assistantAnswerMode == .recall && controller.liveAssistantProvider == .openAI {
+                    Text("Recall uses \(LiveAssistantConfiguration.recall.model) on Priority. It costs more per token than the standard \(LiveAssistantConfiguration.production.model) cues.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
 
                 if controller.assistantAnswerMode == .plausibleRehearsal {
                     Label(
@@ -938,14 +1019,10 @@ struct ReferenceMaterialView: View {
                     )
                 }
 
-                Text(
-                    controller.assistantAnswerMode == .plausibleRehearsal
-                        ? "The assistant may choose a relevant project, infer a modest bottleneck, action, validation, and outcome, and disclose those assumptions to the display. Extreme financial, popularity, and performance claims remain forbidden. This stays enabled until you switch back to Grounded."
-                        : "Past-experience claims must come from the transcript or indexed references. When evidence is missing, the assistant gives a concrete first-person approach without claiming that it already happened."
-                )
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                Text(controller.assistantAnswerMode.summary)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(8)
         } label: {
@@ -1018,6 +1095,29 @@ struct ReferenceMaterialView: View {
         }
     }
 
+    private func folderMetrics(_ snapshot: ReferenceLibrarySnapshot) -> some View {
+        HStack(spacing: 12) {
+            metric(
+                value: "\(snapshot.documents.count)",
+                label: snapshot.documents.count == 1
+                    ? "document"
+                    : "documents"
+            )
+            metric(
+                value: compactCount(snapshot.totalCharacters),
+                label: "indexed characters"
+            )
+            metric(
+                value: "\(snapshot.ignoredFileCount)",
+                label: "unsupported files ignored"
+            )
+            metric(
+                value: String(snapshot.revision.prefix(8)),
+                label: "reference revision"
+            )
+        }
+    }
+
     private var folderSection: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 14) {
@@ -1073,26 +1173,7 @@ struct ReferenceMaterialView: View {
                     .controlSize(.large)
 
                     if let snapshot = controller.referenceLibraryState.snapshot {
-                        HStack(spacing: 12) {
-                            metric(
-                                value: "\(snapshot.documents.count)",
-                                label: snapshot.documents.count == 1
-                                    ? "document"
-                                    : "documents"
-                            )
-                            metric(
-                                value: compactCount(snapshot.totalCharacters),
-                                label: "indexed characters"
-                            )
-                            metric(
-                                value: "\(snapshot.ignoredFileCount)",
-                                label: "unsupported files ignored"
-                            )
-                            metric(
-                                value: String(snapshot.revision.prefix(8)),
-                                label: "reference revision"
-                            )
-                        }
+                        folderMetrics(snapshot)
                     }
                 } else {
                     HStack(alignment: .center, spacing: 18) {
@@ -1170,7 +1251,7 @@ struct ReferenceMaterialView: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
                 Text(
-                    "Add public profile, portfolio, project, or credits pages that contain useful career detail. Pages are read only when you click Prepare Evidence."
+                    "Public pages are fetched when you prepare or update evidence."
                 )
                 .font(.body)
                 .foregroundStyle(.secondary)
@@ -1198,7 +1279,7 @@ struct ReferenceMaterialView: View {
 
                 if controller.referencePreparationState.webSources.isEmpty {
                     Label(
-                        "No web sources yet. The local reference folder can still be prepared by itself.",
+                        "No web sources added.",
                         systemImage: "globe"
                     )
                     .font(.callout)
@@ -1287,22 +1368,8 @@ struct ReferenceMaterialView: View {
                             .controlSize(.small)
                     }
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(controller.interviewEvidenceReadinessDetail())
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(
-                                controller.isInterviewEvidenceResolved
-                                    ? Color.green
-                                    : .secondary
-                            )
-                        Text(
-                            "This is an offline preparation step for the live assistant: it extracts factual anchors once, then selects a small relevant subset locally for each question."
-                        )
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-
+                    Text(evidenceSummary)
+                        .font(.body.weight(.medium))
                     Spacer()
 
                     Button(action: controller.prepareInterviewEvidence) {
@@ -1334,27 +1401,6 @@ struct ReferenceMaterialView: View {
 
                 if let pack = controller.referencePreparationState.pack {
                     Divider()
-
-                    HStack {
-                        Text(
-                            "\(pack.enabledCardCount) of \(pack.cards.count) cards enabled"
-                        )
-                        .font(.callout.weight(.semibold))
-                        Spacer()
-                        Text(
-                            pack.sourceManifest?.requiresReview == true
-                                ? "REVIEW REQUIRED"
-                                : controller.isInterviewEvidenceResolved
-                                    ? "CURRENT"
-                                    : "STALE · REBUILD"
-                        )
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(
-                            controller.isInterviewEvidenceResolved
-                                ? Color.green
-                                : Color.orange
-                        )
-                    }
 
                     if let manifest = pack.sourceManifest {
                         VStack(alignment: .leading, spacing: 8) {
@@ -1701,7 +1747,7 @@ struct ReferenceMaterialView: View {
                 if mode == .plausibleRehearsal {
                     showsPlausibleRehearsalConfirmation = true
                 } else {
-                    controller.setAssistantAnswerModePreference(.grounded)
+                    controller.setAssistantAnswerModePreference(mode)
                 }
             }
         )

@@ -201,12 +201,28 @@ enum CompanionSuggestionGrounding: String, Codable, Equatable, Sendable {
 
 enum AssistantAnswerMode: String, Codable, Equatable, Sendable, CaseIterable {
     case grounded
+    case recall
     case plausibleRehearsal
+
+    var supportsInstantText: Bool { self != .plausibleRehearsal }
+
+    var summary: String {
+        switch self {
+        case .grounded:
+            "Use supported experience and a conditional approach when details are missing."
+        case .recall:
+            "Show brief memory cues about my decisions, the work I delegated and how I checked it. Flag missing details."
+        case .plausibleRehearsal:
+            "Allow rehearsal drafts with invented project details and outcomes. Check the assumptions before use. This stays enabled until you change modes."
+        }
+    }
 
     var title: String {
         switch self {
         case .grounded:
             "Grounded"
+        case .recall:
+            "Recall"
         case .plausibleRehearsal:
             "Plausible rehearsal"
         }
@@ -535,7 +551,9 @@ actor CompanionEventHub {
                     "Ground concise response cues in the meeting references"
             case .interview:
                 state.session.behaviorName = "Answer mirror"
-                if state.session.earlyBridgeEnabled {
+                if answerMode == .recall {
+                    state.session.behaviorDetail = answerMode.summary
+                } else if state.session.earlyBridgeEnabled {
                     state.session.behaviorDetail =
                         "Show an experimental early bridge, then a plausible rehearsal draft"
                 } else if state.session.deliveryMode == .instantText {

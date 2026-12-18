@@ -6,7 +6,36 @@ struct AssistantEvaluationIdentity: Equatable {
 }
 
 enum AssistantEvaluationPolicy {
-    static let partialSpeechPauseMilliseconds = 800
+    static let partialSpeechPauseMilliseconds =
+        AudioTurnSegmenter.assistantPauseSilenceChunkCount * 20
+
+    static func firstPauseMilliseconds(
+        purpose: CapturePurpose,
+        answerMode: AssistantAnswerMode,
+        languageAssistance: LanguageAssistanceMode = .off
+    ) -> Int {
+        if purpose == .interview && answerMode == .recall && !languageAssistance.isEnabled {
+            return AudioTurnSegmenter.earlyBridgePauseSilenceChunkCount * 20
+        }
+        return partialSpeechPauseMilliseconds
+    }
+
+    // Refresh a partial cue when ASR revises or extends the same turn.
+    // Final sentence punctuation alone shouldn't replace a verified cue
+    // with an instant draft. Preserve internal punctuation and symbols.
+    static func shouldKeepPublishedCue(
+        answerMode: AssistantAnswerMode,
+        previousIdentity: AssistantEvaluationIdentity?,
+        finalizedIdentity: AssistantEvaluationIdentity
+    ) -> Bool {
+        guard answerMode == .recall else { return true }
+        guard let previousIdentity, previousIdentity.turnID == finalizedIdentity.turnID else {
+            return false
+        }
+        let terminal = CharacterSet(charactersIn: ".?!。？！").union(.whitespacesAndNewlines)
+        return previousIdentity.text.trimmingCharacters(in: terminal)
+            == finalizedIdentity.text.trimmingCharacters(in: terminal)
+    }
 
     static func shouldEvaluate(
         speaker: SpeakerTag,

@@ -712,7 +712,7 @@ function draftSuggestionFor(draft) {
     generationMilliseconds: draft.generationMilliseconds,
     firstRenderableTextMilliseconds: draft.firstRenderableTextMilliseconds,
     trigger: draft.trigger,
-    answerMode: "grounded",
+    answerMode: state.snapshot?.session?.answerMode ?? "grounded",
     deliveryMode: "instantText",
     isStreaming: true
   };
@@ -1107,6 +1107,15 @@ function renderEarlyBridge(bridge) {
     : "";
 }
 
+function recallHeadingFor(suggestion) {
+  if (suggestion?.deliveryMode === "instantText") return "RECALL · UNVERIFIED DRAFT";
+  if (suggestion?.confidence === "low") return "RECALL · LOW CONFIDENCE";
+  if (suggestion?.grounding === "localReferences" && suggestion.citations?.length) {
+    return "RECALL · LOCAL REFERENCE";
+  }
+  return "RECALL · NO CITED REFERENCE";
+}
+
 function renderSuggestionStack(assistant) {
   const suggestions = answerHistoryFor(assistant);
   const current = draftSuggestionFor(assistant?.draft)
@@ -1128,6 +1137,8 @@ function renderSuggestionStack(assistant) {
     return null;
   }
 
+  const recall = current.answerMode === "recall";
+  $("#answerCard").classList.toggle("is-recall", recall);
   $("#answerQuestion").textContent = current.question;
   const preamble = $("#answerPreamble");
   preamble.textContent = current.preamble || "";
@@ -1141,7 +1152,9 @@ function renderSuggestionStack(assistant) {
   $("#languageAssistance").replaceChildren(...(languageAssistance ? [languageAssistance] : []));
   $("#languageAssistance").hidden = !languageAssistance;
   $("#answerBeats").hidden = Boolean(languageAssistance);
-  const previousVersion = previousVersionFor(suggestions, current);
+  // Corrections should replace the old facts in Recall. Keep other topics
+  // available below the current cue without interleaving earlier answers.
+  const previousVersion = recall ? null : previousVersionFor(suggestions, current);
   replaceAnswerBeats(
     $("#answerBeats"),
     current.beats,
@@ -1167,7 +1180,10 @@ function renderSuggestionStack(assistant) {
   $("#answerCard").classList.toggle("is-instant", instantText);
   $("#groundingNotice").hidden = Boolean(current.languageAssistance)
     || (!instantText && !plausibleRehearsal && !usesGeneralKnowledge);
-  if (instantText) {
+  if (instantText && recall) {
+    $("#groundingNotice strong").textContent = "CHECK BEFORE USING";
+    $("#groundingNotice small").textContent = "This draft skips citation checks.";
+  } else if (instantText) {
     $("#groundingNotice strong").textContent = "LIVE TEXT DRAFT · VERIFY";
     $("#groundingNotice small").textContent = current.isStreaming
       ? "Displayed before completion and before structured grounding checks."
@@ -1207,6 +1223,7 @@ function renderSuggestionStack(assistant) {
   if (state.renderedSuggestionID !== current.id) {
     state.renderedSuggestionID = current.id;
     $(".teleprompter").scrollTop = 0;
+    if (recall) return current;
     $("#answerCard").animate(
       [{ opacity: 0.45, transform: "translateY(-5px)" }, { opacity: 1, transform: "translateY(0)" }],
       { duration: 260, easing: "ease-out" }
@@ -1558,13 +1575,15 @@ function renderAssistant(assistant, paused = state.snapshot?.session?.suggestion
   renderEarlyBridge(bridge);
   const plausibleRehearsal = suggestion?.answerMode === "plausibleRehearsal"
     || state.snapshot?.session?.answerMode === "plausibleRehearsal";
+  const recall = suggestion?.answerMode === "recall"
+    || state.snapshot?.session?.answerMode === "recall";
   listeningStrip.hidden = !suggestion;
   listeningStrip.classList.remove("is-updating", "is-plausible");
   listeningStrip.classList.toggle("is-plausible", plausibleRehearsal);
   $("#confidenceLabel").hidden = false;
   $("#topicEyebrow").textContent = plausibleRehearsal
     ? "PLAUSIBLE REHEARSAL · VERIFY"
-    : "CURRENT TOPIC";
+    : recall ? recallHeadingFor(suggestion) : "CURRENT TOPIC";
   if (suggestion) {
     $("#questionText").textContent = suggestion.question;
     $("#confidenceLabel").innerHTML = suggestion.deliveryMode === "instantText"
@@ -1634,7 +1653,7 @@ function renderAssistant(assistant, paused = state.snapshot?.session?.suggestion
     listeningStrip.hidden = false;
     listeningStrip.classList.add("is-updating");
     if (suggestion?.isStreaming) {
-      $("#topicEyebrow").textContent = "LIVE TEXT DRAFT · VERIFY";
+      $("#topicEyebrow").textContent = recall ? recallHeadingFor(suggestion) : "LIVE TEXT DRAFT · VERIFY";
       $("#questionText").textContent = suggestion.question;
       empty.hidden = true;
       $("#assistantState").textContent = "Streaming a plain-text answer cue";
@@ -1649,7 +1668,9 @@ function renderAssistant(assistant, paused = state.snapshot?.session?.suggestion
       $("#topicEyebrow").textContent = plausibleRehearsal
         ? "PLAUSIBLE REHEARSAL · DRAFTING"
         : "NEXT TOPIC";
-      $("#questionText").textContent = `Drafting shorthand beats from the latest ${triggerLabel(assistant.evaluatingTrigger)}…`;
+      $("#questionText").textContent = recall
+        ? "Checking the question…"
+        : `Drafting shorthand beats from the latest ${triggerLabel(assistant.evaluatingTrigger)}…`;
     }
     empty.hidden = true;
     $("#assistantState").textContent = "Drafting an answer outline";

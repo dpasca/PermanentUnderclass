@@ -220,6 +220,40 @@ final class CompanionTests: XCTestCase {
         XCTAssertTrue(snapshot.session.behaviorDetail.contains("plausible"))
     }
 
+    func testRecallKeepsGroundedEvidenceAndSupportsInstantInterviewCues() async {
+        let hub = CompanionEventHub(streamID: "test-stream")
+        let delivery = LiveAssistantClient.resolvedDeliveryMode(
+            requested: .instantText,
+            supportsInstantText: true,
+            purpose: .interview,
+            trigger: .finalizedTurn,
+            webSearchMode: .disabled,
+            answerMode: .recall
+        )
+        XCTAssertEqual(delivery, .instantText)
+        _ = await hub.updateSession(
+            isListening: true,
+            status: "Listening",
+            purpose: .interview,
+            answerMode: .recall,
+            earlyBridgeEnabled: true,
+            deliveryMode: delivery
+        )
+        let snapshot = await hub.snapshot()
+        XCTAssertEqual(snapshot.session.answerMode, .recall)
+        XCTAssertFalse(snapshot.session.earlyBridgeEnabled)
+        XCTAssertEqual(snapshot.session.deliveryMode, .instantText)
+        let prompt = LiveAssistantClient.behaviorInstructions(for: .interview, answerMode: .recall)
+        XCTAssertTrue(prompt.contains(LiveAssistantClient.recallInstructions))
+        XCTAssertFalse(prompt.contains(LiveAssistantClient.plausibleRehearsalInstructions))
+        let schema = LiveAssistantClient.outputSchema(for: .interview, answerMode: .recall)
+        let properties = schema["properties"] as? [String: Any]
+        let beats = properties?["beats"] as? [String: Any]
+        XCTAssertEqual(beats?["minItems"] as? Int, 0)
+        XCTAssertEqual(beats?["maxItems"] as? Int, 2)
+        XCTAssertNil(properties?["plausibleRehearsalPlan"])
+    }
+
     func testSessionPublishesInstantTextOnlyForInterviews() async {
         let hub = CompanionEventHub(streamID: "test-stream")
 
@@ -627,6 +661,39 @@ final class CompanionTests: XCTestCase {
             snapshot.assistant.suggestionHistory.map(\.topicNumber),
             [2, 1, 1]
         )
+    }
+
+    func testRecallStartsOnFirstPauseAndRefreshesChangedQuestions() {
+        XCTAssertEqual(AssistantEvaluationPolicy.firstPauseMilliseconds(
+            purpose: .interview, answerMode: .recall
+        ), 400)
+        XCTAssertEqual(AssistantEvaluationPolicy.firstPauseMilliseconds(
+            purpose: .meeting, answerMode: .recall
+        ), 800)
+        XCTAssertEqual(AssistantEvaluationPolicy.firstPauseMilliseconds(
+            purpose: .interview, answerMode: .recall, languageAssistance: .translation
+        ), 800)
+        let original = AssistantEvaluationIdentity(turnID: "one", text: "Which design?")
+        let revised = AssistantEvaluationIdentity(turnID: "one", text: "Which design? Why?")
+        XCTAssertTrue(AssistantEvaluationPolicy.shouldKeepPublishedCue(
+            answerMode: .recall, previousIdentity: original, finalizedIdentity: original
+        ))
+        XCTAssertFalse(AssistantEvaluationPolicy.shouldKeepPublishedCue(
+            answerMode: .recall, previousIdentity: original, finalizedIdentity: revised
+        ))
+        XCTAssertTrue(AssistantEvaluationPolicy.shouldKeepPublishedCue(
+            answerMode: .recall,
+            previousIdentity: AssistantEvaluationIdentity(turnID: "one", text: "Which design"),
+            finalizedIdentity: original
+        ))
+        for mode: AssistantAnswerMode in [.grounded, .plausibleRehearsal] {
+            XCTAssertEqual(AssistantEvaluationPolicy.firstPauseMilliseconds(
+                purpose: .interview, answerMode: mode
+            ), 800)
+            XCTAssertTrue(AssistantEvaluationPolicy.shouldKeepPublishedCue(
+                answerMode: mode, previousIdentity: original, finalizedIdentity: revised
+            ))
+        }
     }
 
     func testAssistantEvaluationPolicyStartsStablePartialsBeforeFinalTurns() {
@@ -1812,16 +1879,18 @@ final class CompanionTests: XCTestCase {
         ) { error in
             XCTAssertEqual(error as? LiveAssistantError, .invalidResponse)
         }
-        XCTAssertThrowsError(
-            try LiveAssistantClient.parseResponse(
-                plausibleData,
-                allowedReferencePaths: ["Projects/Checkout.md"],
-                basedOnSequence: 22,
-                generationMilliseconds: 300,
-                answerMode: .grounded
-            )
-        ) { error in
-            XCTAssertEqual(error as? LiveAssistantError, .invalidGrounding)
+        for mode in [AssistantAnswerMode.grounded, .recall] {
+            XCTAssertThrowsError(
+                try LiveAssistantClient.parseResponse(
+                    plausibleData,
+                    allowedReferencePaths: ["Projects/Checkout.md"],
+                    basedOnSequence: 22,
+                    generationMilliseconds: 300,
+                    answerMode: mode
+                )
+            ) { error in
+                XCTAssertEqual(error as? LiveAssistantError, .invalidGrounding)
+            }
         }
 
         var hiddenOutput = generalOutput

@@ -121,6 +121,7 @@ final class MeetingController: ObservableObject {
     private let companionGateway = CompanionGateway()
     private var companionGatewayAttemptID: UUID?
     private let openAILiveAssistantClient = LiveAssistantClient()
+    private let openAIRecallClient = LiveAssistantClient(configuration: .recall)
     private let geminiLiveAssistantClient = LiveAssistantClient.gemini()
     private let earlyInterviewBridgeClient = EarlyInterviewBridgeClient()
     private let syntheticInterviewGeneratorClient =
@@ -1004,7 +1005,7 @@ final class MeetingController: ObservableObject {
 
     func setAssistantAnswerModePreference(_ mode: AssistantAnswerMode) {
         assistantAnswerMode = mode
-        if mode == .grounded {
+        if mode != .plausibleRehearsal {
             assistantEarlyBridgeEnabled = false
         }
         Self.storeAssistantPreferences(
@@ -1036,7 +1037,7 @@ final class MeetingController: ObservableObject {
             provider.rawValue,
             forKey: Self.liveAssistantProviderDefaultsKey
         )
-        statusMessage = "Live suggestions will use \(provider.model)"
+        statusMessage = "Live suggestions will use \(liveAssistantModel)"
         publishCompanionSession()
     }
 
@@ -1054,7 +1055,7 @@ final class MeetingController: ObservableObject {
     }
 
     var liveAssistantModel: String {
-        liveAssistantProvider.model
+        selectedLiveAssistantClient.configuredModel
     }
 
     var liveAssistantAPIKeyName: String {
@@ -1085,7 +1086,7 @@ final class MeetingController: ObservableObject {
     private var selectedLiveAssistantClient: LiveAssistantClient {
         switch liveAssistantProvider {
         case .openAI:
-            openAILiveAssistantClient
+            activeAssistantAnswerMode == .recall ? openAIRecallClient : openAILiveAssistantClient
         case .gemini:
             geminiLiveAssistantClient
         }
@@ -2641,7 +2642,11 @@ final class MeetingController: ObservableObject {
                     .earlyBridgePauseSilenceChunkCount * 20
             ) / 1_000
             let partialPauseSeconds = Double(
-                AssistantEvaluationPolicy.partialSpeechPauseMilliseconds
+                AssistantEvaluationPolicy.firstPauseMilliseconds(
+                    purpose: scenario.purpose,
+                    answerMode: activeAssistantAnswerMode,
+                    languageAssistance: languageAssistanceMode
+                )
             ) / 1_000
             if AssistantEvaluationPolicy.shouldEvaluate(
                 speaker: turn.speaker,
@@ -2987,11 +2992,18 @@ final class MeetingController: ObservableObject {
                     sessionID: sessionID
                 )
             },
-            onEarlyBridgePause: { [weak self] _ in
+            onEarlyBridgePause: { [weak self] speechEndedAt in
                 guard
                     let self,
-                    self.activeSessionID == sessionID,
-                    EarlyInterviewBridgeEvaluationPolicy.shouldEvaluate(
+                    self.activeSessionID == sessionID
+                else { return }
+                let earlyRecall = AssistantEvaluationPolicy.firstPauseMilliseconds(
+                    purpose: purpose,
+                    answerMode: self.activeAssistantAnswerMode,
+                    languageAssistance: self.languageAssistanceMode
+                ) < AssistantEvaluationPolicy.partialSpeechPauseMilliseconds
+                guard
+                    earlyRecall || EarlyInterviewBridgeEvaluationPolicy.shouldEvaluate(
                         speaker: speaker,
                         purpose: purpose,
                         answerMode: self.activeAssistantAnswerMode,
@@ -3010,6 +3022,19 @@ final class MeetingController: ObservableObject {
                     text = self.remoteTrack.partialTranscript
                 }
                 guard !itemID.isEmpty else { return }
+                if earlyRecall {
+                    // Keep the 800 ms callback as a fallback when the partial
+                    // is late or changes. Identical requests are coalesced.
+                    self.scheduleLiveAssistant(
+                        trigger: .partialTranscript,
+                        turnID: "\(speaker.rawValue)-\(itemID)",
+                        sourceText: text,
+                        speaker: speaker,
+                        purpose: purpose,
+                        observedAt: speechEndedAt
+                    )
+                    return
+                }
                 self.scheduleEarlyInterviewBridge(
                     turnID: "\(speaker.rawValue)-\(itemID)",
                     sourceText: text,
@@ -3600,7 +3625,7 @@ final class MeetingController: ObservableObject {
             && assistantEarlyBridgeEnabled
         activeAssistantDeliveryMode = purpose == .interview
             && !languageAssistanceMode.isEnabled
-            && assistantAnswerMode == .grounded
+            && assistantAnswerMode.supportsInstantText
             && liveAssistantProvider == .openAI
             ? assistantDeliveryMode
             : .verified
@@ -4114,7 +4139,12 @@ final class MeetingController: ObservableObject {
             trigger == .finalizedTurn,
             !languageAssistance.isEnabled,
             isSameTurn,
-            assistantGenerationArbitration.hasPublishedSuggestion
+            assistantGenerationArbitration.hasPublishedSuggestion,
+            AssistantEvaluationPolicy.shouldKeepPublishedCue(
+                answerMode: answerMode,
+                previousIdentity: assistantGenerationIdentity,
+                finalizedIdentity: identity
+            )
         {
             Self.liveAssistantLogger.debug(
                 "assistant_check_coalesced trigger=\(trigger.rawValue, privacy: .public) turn_id=\(turnID, privacy: .public) reason=suggestion_already_available"
@@ -4208,7 +4238,7 @@ final class MeetingController: ObservableObject {
             for: trigger
         )
         let speechPauseMilliseconds = trigger == .partialTranscript
-            ? AssistantEvaluationPolicy.partialSpeechPauseMilliseconds
+            ? Int(max(0, Date().timeIntervalSince(observedAt) * 1_000))
             : 0
 
         Self.liveAssistantLogger.notice(

@@ -675,6 +675,21 @@ button:focus-visible {
   line-height: 1.12;
 }
 
+.answer-card.is-recall .answer-preamble {
+  color: var(--green);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.answer-card.is-recall.is-instant .answer-preamble {
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.answer-card.is-recall .answer-beat-current {
+  overflow-wrap: anywhere;
+}
+
 .answer-beats {
   display: grid;
   gap: clamp(

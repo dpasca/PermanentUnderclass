@@ -141,15 +141,19 @@ Google's associated Search Suggestions widget in a script-disabled sandbox.
 Those widgets and Gemini grounding links are transient and are not written to
 interview session archives.
 
-With OpenAI live transcription active, an 800 ms pause in the other speaker's
-audio can trigger the selected provider from the current partial transcript
-before the 3 second final-turn boundary. The OpenAI option uses Priority
-`gpt-5.6-luna` at low reasoning through the Responses API. The Gemini option
+With OpenAI live transcription active, Recall starts checking the interviewer's
+partial transcript at the 400 ms pause. The 800 ms pause catches late or
+changed partials and is the first check for other answer modes. The final-turn
+boundary remains 3 seconds. OpenAI uses Priority `gpt-6.2-sol` for Recall and
+`gpt-5.6-luna` for other answer modes, both at low reasoning through the
+Responses API. Recall costs more per token. The Gemini option
 uses `gemini-3.7-flash` at medium thinking through the Interactions API.
 With a Gemini key but no OpenAI key, capture and transcription remain local and
 the Gemini request starts when the completed turn's local transcript is ready.
 The finalized turn remains a fallback. A completed partial cue suppresses a
-redundant final request. With Instant Text enabled, a still-running verified
+redundant final request. Recall checks again if the final transcript changes
+the words, so a correction or second question can replace the first cue.
+With Instant Text enabled, a still-running verified
 partial is retained while a finalized plain-text request races it; the first
 completed cue wins and cancels the other request. Without that hedge, an exact
 partial/final duplicate is coalesced rather than billed twice. The user's speech stays visible in the
@@ -164,7 +168,17 @@ The full interview cue has a six-second usefulness deadline measured from the
 end of the interviewer's speech. A late first response or grounding repair is
 silently withheld as stale, while an early bridge already on screen remains
 available to fill the pause.
-Each Answer Mirror result starts with a brief spoken preamble and follows with
+For live memory prompts, select **Interview → Answer Mode → Recall** before
+starting capture. Recall aims for 12 to 25 words across an anchor and two
+details. It uses the transcript and references to distinguish decisions,
+delegated implementation and verification, and calls out uncertain facts.
+The highlighted anchor comes first. Two details follow. The heading flags
+uncited or low-confidence answers. A revision replaces earlier points on the
+same question. Previous topics are still available below the current cue.
+With OpenAI, **Instant text stream** can show an unverified draft while the
+structured cue is pending. Check the draft against your own recollection.
+
+Grounded and Plausible Rehearsal results start with a brief spoken preamble and follow with
 two or three labeled beats rather than polished prose; Plausible Rehearsal uses
 exactly three. The preamble gives the direct answer or qualifies an important
 version, assumption, scope, or contrast; the beats then preserve concrete
@@ -268,13 +282,18 @@ explicit:
   the visible text `A job interview.`; when OpenAI is available, selecting the
   resume also requests a more specific editable draft grounded in its recent
   work. No unseen generic interview description is substituted, and an empty
-  field blocks evidence preparation.
+  field blocks evidence preparation. The preparation card shows the selected
+  file and shared folder alongside the last preparation time. It checks the
+  local resume when the window becomes active and uses the latest folder
+  index and cached web pages. Use **Rescan** to refresh the folder. A warning
+  flags sources shortened or omitted by the 80,000-character per-source and
+  360,000-character total limits. Reviewing the card makes no web requests.
 - **Session Guidance** is a short, mode-specific brief. Meeting and Interview
   retain separate text, and the selected brief guides transcription plus the
   corresponding live assistant. Interview spoken language remains a separate
   speech-recognition setting and is not inferred from the resume.
 - **Answer Mode** includes an opt-in **Instant text stream (experimental)**
-  switch for grounded OpenAI interviews. It streams a clearly marked plain-text
+  switch for Grounded and Recall OpenAI interviews. It streams a clearly marked plain-text
   draft on finalized turns with search off when the verified partial has not
   already produced a cue. The two requests race and the first completed cue
   wins, so a slow turn may briefly consume two OpenAI requests. Verified
@@ -496,11 +515,12 @@ The proof of concept includes:
   partial text continues streaming during that pause. In local mode, text
   appears after the completed turn is transcribed. A **Finish My Turn** button
   supplies a manual boundary for controlled comparisons.
-- Meeting Assistant and Answer Mirror check an other-speaker partial after an
-  800 ms audio pause when OpenAI live transcription supplies partial text,
+- Meeting Assistant and Answer Mirror check an other-speaker partial after a
+  400 ms pause for Recall or 800 ms otherwise when OpenAI supplies live text,
   then use the finalized turn as a fallback. Instant Text retains a still-running
   verified partial and races it with the finalized plain-text stream; a cue
-  already completed from the partial suppresses the fallback. Other unchanged
+  already completed from the partial suppresses the fallback unless the
+  finalized question changes in Recall. Other unchanged
   partial/final pairs are coalesced. In Gemini-only mode, the check starts after local
   transcription returns the completed turn. The selected capture purpose
   chooses the model-backed behavior explicitly; the user's turns never replace

@@ -3,6 +3,85 @@ import XCTest
 @testable import PUnderclass
 
 final class LiveAssistantInstantTextTests: XCTestCase {
+    // Limit model comparisons to the synthetic fixtures below. Never load
+    // local references or the user's session settings in this benchmark.
+    private static func recallBenchmarkClient(
+        environment: [String: String]
+    ) throws -> LiveAssistantClient {
+        guard let model = environment["RECALL_BENCHMARK_MODEL"] else {
+            return LiveAssistantClient(configuration: .recall)
+        }
+        let effort = try XCTUnwrap(LiveAssistantReasoningEffort(
+            rawValue: environment["RECALL_BENCHMARK_EFFORT"] ?? "low"
+        ))
+        print("RECALL model=\(model) effort=\(effort.rawValue)")
+        return LiveAssistantClient(configuration: LiveAssistantConfiguration(
+            model: model,
+            reasoningEffort: effort,
+            serviceTier: "priority"
+        ))
+    }
+
+    func testHostedRecallSeparatesAgentWorkFromHumanDecisions() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["RUN_LIVE_ASSISTANT_RECALL"] == "1" else {
+            throw XCTSkip("Set RUN_LIVE_ASSISTANT_RECALL=1 for synthetic Recall checks.")
+        }
+        let apiKey = try XCTUnwrap(environment["OPENAI_API_KEY"])
+        let client = try Self.recallBenchmarkClient(environment: environment)
+        let transcript = """
+        Interviewer: What was your role on the map editor?
+        Candidate: I chose tile caching. A coding agent implemented it. I compared two screenshots, but I don't remember any timings.
+        """
+        let questions = [
+            "What did you personally do, and what did you delegate?",
+            "How many milliseconds did your change save, and how did you verify it?"
+        ]
+        for (index, question) in questions.enumerated() {
+            for delivery in LiveAssistantDeliveryMode.allCases {
+                let result = try await client.generate(
+                    apiKey: apiKey,
+                    references: nil,
+                    recentTranscript: transcript,
+                    currentPartial: "",
+                    otherSpeakerText: question,
+                    purpose: .interview,
+                    basedOnSequence: index + 1,
+                    webSearchMode: .disabled,
+                    answerMode: .recall,
+                    deliveryMode: delivery
+                )
+                let cue = try XCTUnwrap(result.suggestion)
+                XCTAssertEqual(cue.answerMode, .recall)
+                XCTAssertEqual(result.deliveryMode, delivery)
+                XCTAssertTrue(cue.plausibleAssumptions.isEmpty)
+                let text = Self.spokenText(cue)
+                XCTAssertFalse(text.isEmpty)
+                let visible = result.latencyMilestones.firstRenderableTextMilliseconds
+                    ?? result.generationMilliseconds
+                let lines = text.replacingOccurrences(of: "\n", with: " / ")
+                print("RECALL case=\(index) delivery=\(delivery.rawValue) visible_ms=\(visible) text=\(lines)")
+                let usage = result.usage
+                print("RECALL usage input=\(usage.inputTokens) cached=\(usage.cachedInputTokens) write=\(usage.cacheWriteTokens) output=\(usage.outputTokens) requests=\(usage.requestCount)")
+            }
+        }
+
+        let partial = "What did you change about the cache, and how"
+        let pending = try await client.generate(
+            apiKey: apiKey,
+            references: nil,
+            recentTranscript: transcript,
+            currentPartial: "Interviewer: \(partial)",
+            otherSpeakerText: partial,
+            purpose: .interview,
+            basedOnSequence: 3,
+            trigger: .partialTranscript,
+            webSearchMode: .disabled,
+            answerMode: .recall
+        )
+        XCTAssertNil(pending.suggestion)
+    }
+
     func testHostedInstantTextVersusVerifiedCue() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard environment["RUN_LIVE_ASSISTANT_INSTANT_SMOKE"] == "1" else {
@@ -85,7 +164,11 @@ final class LiveAssistantInstantTextTests: XCTestCase {
             environment["LIVE_ASSISTANT_TIMELINE_REPETITIONS"] ?? ""
         ) ?? 2
         let repetitions = min(10, max(1, requestedRepetitions))
-        let client = LiveAssistantClient()
+        let answerMode: AssistantAnswerMode = environment["RUN_LIVE_ASSISTANT_RECALL"] == "1"
+            ? .recall : .grounded
+        let client = answerMode == .recall
+            ? try Self.recallBenchmarkClient(environment: environment)
+            : LiveAssistantClient()
         let references = Self.references()
         let completeQuestion = "Tell me about a time you reduced CPU rendering overhead, and how you verified the change."
         let allScenarios = [
@@ -131,6 +214,7 @@ final class LiveAssistantInstantTextTests: XCTestCase {
                         client: client,
                         references: references,
                         scenario: scenario,
+                        answerMode: answerMode,
                         repetition: repetition + 1,
                         requestedDeliveryMode: mode,
                         basedOnSequence: results.count + 1
@@ -155,7 +239,7 @@ final class LiveAssistantInstantTextTests: XCTestCase {
 
     private static func references() -> ReferenceLibrarySnapshot {
         let resume = """
-        Davide built a Metal renderer at Example Studio. To reduce CPU submission overhead, he batched draw calls by material and used indirect command buffers. On a fixed replay, CPU frame submission fell from 7 ms to 3 ms with matching rendered output.
+        A candidate built a Metal renderer at Example Studio. To reduce CPU submission overhead, he batched draw calls by material and used indirect command buffers. On a fixed replay, CPU frame submission fell from 7 ms to 3 ms with matching rendered output.
         """
         return ReferenceLibrarySnapshot(
             folderURL: URL(fileURLWithPath: "/tmp/instant-text-smoke"),
@@ -188,6 +272,7 @@ final class LiveAssistantInstantTextTests: XCTestCase {
         client: LiveAssistantClient,
         references: ReferenceLibrarySnapshot,
         scenario: SpeechStopBenchmarkScenario,
+        answerMode: AssistantAnswerMode,
         repetition: Int,
         requestedDeliveryMode: LiveAssistantDeliveryMode,
         basedOnSequence: Int
@@ -201,7 +286,9 @@ final class LiveAssistantInstantTextTests: XCTestCase {
 
         try await clock.sleep(
             until: speechStoppedAt + .milliseconds(
-                AssistantEvaluationPolicy.partialSpeechPauseMilliseconds
+                AssistantEvaluationPolicy.firstPauseMilliseconds(
+                    purpose: .interview, answerMode: answerMode
+                )
             )
         )
         let partialTask = Task {
@@ -209,6 +296,7 @@ final class LiveAssistantInstantTextTests: XCTestCase {
                 apiKey: apiKey,
                 client: client,
                 references: references,
+                answerMode: answerMode,
                 text: scenario.partialText,
                 currentPartial: "Other: \(scenario.partialText)",
                 trigger: .partialTranscript,
@@ -229,7 +317,12 @@ final class LiveAssistantInstantTextTests: XCTestCase {
         let startsFinalizedTurnHedge = requestedDeliveryMode == .instantText
             && !hasUsablePartial
         let finalAttempt: SpeechStopBenchmarkAttempt?
-        if hasUsablePartial
+        let keepPublishedCue = AssistantEvaluationPolicy.shouldKeepPublishedCue(
+            answerMode: answerMode,
+            previousIdentity: AssistantEvaluationIdentity(turnID: scenario.name, text: scenario.partialText),
+            finalizedIdentity: AssistantEvaluationIdentity(turnID: scenario.name, text: scenario.finalText)
+        )
+        if (hasUsablePartial && keepPublishedCue)
             || (hasIdenticalIdentity && !startsFinalizedTurnHedge)
         {
             finalAttempt = nil
@@ -241,6 +334,7 @@ final class LiveAssistantInstantTextTests: XCTestCase {
                 apiKey: apiKey,
                 client: client,
                 references: references,
+                answerMode: answerMode,
                 text: scenario.finalText,
                 currentPartial: "",
                 trigger: .finalizedTurn,
@@ -270,6 +364,7 @@ final class LiveAssistantInstantTextTests: XCTestCase {
         apiKey: String,
         client: LiveAssistantClient,
         references: ReferenceLibrarySnapshot,
+        answerMode: AssistantAnswerMode,
         text: String,
         currentPartial: String,
         trigger: CompanionAssistantTrigger,
@@ -294,7 +389,7 @@ final class LiveAssistantInstantTextTests: XCTestCase {
                 basedOnSequence: basedOnSequence,
                 trigger: trigger,
                 webSearchMode: .disabled,
-                answerMode: .grounded,
+                answerMode: answerMode,
                 usefulnessDeadline: usefulnessDeadline,
                 deliveryMode: requestedDeliveryMode,
                 onInstantText: { update in

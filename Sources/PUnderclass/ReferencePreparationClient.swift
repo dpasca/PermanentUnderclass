@@ -480,6 +480,34 @@ struct ReferencePreparationClient: Sendable {
         webSources: [ReferenceWebSource],
         indexedAt: Date = Date()
     ) throws -> ReferenceLibrarySnapshot {
+        let limitedDocuments = try sourceSelection(
+            localReferences: localReferences,
+            explicitResume: explicitResume,
+            webSources: webSources
+        ).documents
+        let revision = ReferencePreparationDigest.hash(
+            limitedDocuments.flatMap {
+                [$0.relativePath, $0.kind.rawValue, $0.content]
+            }
+        )
+        return ReferenceLibrarySnapshot(
+            folderURL: localReferences?.folderURL
+                ?? URL(fileURLWithPath: "/prepared-source-material", isDirectory: true),
+            documents: limitedDocuments,
+            revision: revision,
+            indexedAt: indexedAt,
+            ignoredFileCount: localReferences?.ignoredFileCount ?? 0,
+            issues: localReferences?.issues ?? []
+        )
+    }
+
+    // The preparation screen previews the same ordering, deduplication and
+    // character budget as the request, without fetching any pages.
+    static func sourceSelection(
+        localReferences: ReferenceLibrarySnapshot?,
+        explicitResume: ReferenceDocument?,
+        webSources: [ReferenceWebSource]
+    ) throws -> (documents: [ReferenceDocument], omittedCount: Int) {
         var documents = localReferences?.documents ?? []
         if let explicitResume {
             documents.removeAll {
@@ -538,20 +566,7 @@ struct ReferencePreparationClient: Sendable {
             )
             remaining -= content.count
         }
-        let revision = ReferencePreparationDigest.hash(
-            limitedDocuments.flatMap {
-                [$0.relativePath, $0.kind.rawValue, $0.content]
-            }
-        )
-        return ReferenceLibrarySnapshot(
-            folderURL: localReferences?.folderURL
-                ?? URL(fileURLWithPath: "/prepared-source-material", isDirectory: true),
-            documents: limitedDocuments,
-            revision: revision,
-            indexedAt: indexedAt,
-            ignoredFileCount: localReferences?.ignoredFileCount ?? 0,
-            issues: localReferences?.issues ?? []
-        )
+        return (limitedDocuments, documents.count - limitedDocuments.count)
     }
 
     private struct SourceDocument: Encodable {

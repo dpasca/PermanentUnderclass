@@ -1,0 +1,34 @@
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { resolve } = require("node:path");
+const { runInNewContext } = require("node:vm");
+const { test } = require("node:test");
+
+const app = readFileSync(resolve(__dirname, "../../Prototypes/LiveAssistant/app.js"), "utf8");
+function readFunction(name, context = {}) {
+  const start = app.indexOf(`function ${name}(`);
+  const end = app.indexOf("\nfunction ", start);
+  assert.ok(start >= 0 && end > start);
+  return runInNewContext(`${app.slice(start, end)}; ${name}`, context);
+}
+
+const heading = readFunction("recallHeadingFor");
+test("Recall distinguishes local sources, low confidence and uncited cues", () => {
+  const local = { grounding: "localReferences", citations: [{ path: "notes.md" }] };
+  assert.equal(heading(local), "RECALL · LOCAL REFERENCE");
+  assert.equal(heading({ ...local, citations: [] }), "RECALL · NO CITED REFERENCE");
+  assert.equal(heading({ ...local, confidence: "low" }), "RECALL · LOW CONFIDENCE");
+  assert.equal(heading({ grounding: "generalKnowledge" }), "RECALL · NO CITED REFERENCE");
+});
+
+test("Instant draft preserves mode and line breaks and never shows as verified", () => {
+  const state = { snapshot: { session: { answerMode: "recall" } } };
+  const draft = readFunction("draftSuggestionFor", { state });
+  const text = "Chose caching.\nAgent implemented.\nCompared two screenshots.";
+  const cue = draft({ text });
+  assert.equal(cue.answerMode, "recall");
+  assert.equal(cue.preamble, text);
+  assert.equal(heading(cue), "RECALL · UNVERIFIED DRAFT");
+  state.snapshot = null;
+  assert.equal(draft({ text }).answerMode, "grounded");
+});

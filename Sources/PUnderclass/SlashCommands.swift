@@ -1370,11 +1370,9 @@ final class SlashCommandRegistry {
                 "assistant.answer-mode.\(mode.rawValue)",
                 nil,
                 "Use \(mode.title) Answers",
-                mode == .grounded
-                    ? "Require past-experience claims to be supported by the transcript or references."
-                    : "Allow clearly labeled rehearsal drafts with plausible details that must be verified.",
+                mode.summary,
                 .preparation,
-                mode == .grounded ? "checkmark.shield" : "wand.and.stars",
+                mode == .plausibleRehearsal ? "wand.and.stars" : "checkmark.shield",
                 ["interview", "answer mirror", "rehearsal"],
                 isCurrent
                     ? "\(mode.title) answers are already selected."
@@ -1410,9 +1408,8 @@ final class SlashCommandRegistry {
             using: add
         )
 
-        let instantTextBaseReason = controller.assistantAnswerMode
-            != .grounded
-            ? "Instant text is available only in Grounded answer mode."
+        let instantTextBaseReason = !controller.assistantAnswerMode.supportsInstantText
+            ? "Instant text is available in Grounded and Recall modes."
             : controller.liveAssistantProvider != .openAI
                 ? "Instant text requires OpenAI as the suggestion provider."
                 : configurationReason
@@ -1547,7 +1544,9 @@ final class SlashCommandRegistry {
                 "assistant.provider.\(provider.rawValue)",
                 nil,
                 "Use \(provider.title) for Suggestions",
-                "Select \(provider.model) for Meeting Assistant and Answer Mirror cues.",
+                provider == .openAI
+                    ? "Use \(LiveAssistantConfiguration.recall.model) for Recall and \(provider.model) for other cues."
+                    : "Select \(provider.model) for Meeting Assistant and Answer Mirror cues.",
                 .audio,
                 "sparkles",
                 [provider.keyName, provider.model],

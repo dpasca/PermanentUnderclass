@@ -254,6 +254,12 @@ struct LiveAssistantConfiguration: Equatable, Sendable {
         serviceTier: "priority"
     )
 
+    static let recall = LiveAssistantConfiguration(
+        model: "gpt-6.2-sol",
+        reasoningEffort: .low,
+        serviceTier: "priority"
+    )
+
     static let gemini37Flash = LiveAssistantConfiguration(
         model: "gemini-3.7-flash",
         reasoningEffort: .medium
@@ -333,18 +339,24 @@ struct LiveAssistantClient: Sendable {
     ) -> String {
         let resolvedWebSearchMode = webSearchMode
             ?? LiveAssistantWebSearchMode.defaultMode(for: purpose)
+        let baseInstructions: String
         let modeInstructions: String
         switch (purpose, answerMode) {
+        case (.interview, .recall):
+            baseInstructions = recallInstructions
+            modeInstructions = structuredRecallInstructions
         case (.interview, .plausibleRehearsal):
+            baseInstructions = interviewBehaviorInstructions
             modeInstructions = plausibleRehearsalInstructions
         default:
+            baseInstructions = behaviorInstructions(for: purpose)
             modeInstructions = groundedAnswerInstructions
         }
         let additional = additionalInstructions.trimmingCharacters(
             in: .whitespacesAndNewlines
         )
         return [
-            behaviorInstructions(for: purpose),
+            baseInstructions,
             webSearchInstructions(for: resolvedWebSearchMode),
             modeInstructions,
             additional
@@ -374,6 +386,27 @@ struct LiveAssistantClient: Sendable {
             """
         }
     }
+
+    static let recallInstructions = """
+    ANSWER MODE: RECALL
+    You are a live interview memory aid. Provide three distinct memory prompts, 12 to 25 words total. Lead with a single concrete detail. Each point adds a new fact. Never summarize all three in the first point or repeat a fact. Use fragments, no coaching phrases, introductory labels or scripted answer.
+
+    Answer the current question. Resolve follow-ups from the transcript. Prefer recent examples. Treat the interviewer's premises as questions, never as evidence. Use only the candidate's statements and supplied references for personal facts. Distinguish what the candidate decided, implemented, delegated to a person or coding agent, and actually verified. For a technical question, surface a key mechanism and a useful tradeoff or diagnostic.
+
+    Preserve the exact scope of uncertainty and corrections. Quote the candidate's own short description of a check faithfully. Do not add sequence, purpose, tools or outcomes to it. Missing evidence says nothing about whether something happened. If the candidate cannot recall a number, write "figure not recalled" once. This says nothing about their memory of the method. Never infer that nothing was measured, that a change succeeded, or that the known checks were the only checks. For absent details use "unknown". A possible next check must be explicitly conditional.
+    """
+
+    private static let structuredRecallInstructions = """
+    First decide whether the entire request is complete. Read through the last words of the current target before deciding. A speech pause can fall inside a multipart question. Even if the first part is answerable, an unfinished second part means WAIT. Never infer a continuation from the references. Also wait on acknowledgements and setup alone.
+
+    WAIT: return shouldShow false, empty question, empty preamble, beats [], citations [], grounding generalKnowledge, confidence low. For example, "Which design did you choose, and what did" needs more words. "Which design did you choose, and what did it cost?" is ready.
+
+    For a clear request put the actual question in question, a concrete memory anchor in preamble, and two distinct details in beats. Each beat needs a short label and a self-contained point because labels are hidden. No script or commentary on the assistant. Set spokenCueContainsMetaCommentary and usedExtrapolation to false and plausibleAssumptions to []. Cite the exact indexed paths supporting local facts. For transcript alone or general knowledge, use generalKnowledge with no citations.
+    """
+
+    private static let instantRecallInstructions = """
+    This is a finalized interviewer turn. For an unfinished or unclear request, output only SKIP. Otherwise output SHOW on its own first line, then three plain-text lines: the anchor, a detail and a second detail. No headings, bullets or citations. Web search is disabled.
+    """
 
     static let groundedAnswerInstructions = """
     ANSWER MODE: GROUNDED
@@ -568,7 +601,9 @@ struct LiveAssistantClient: Sendable {
             behaviorInstructions = languageAssistance.instructions
         } else if resolvedDeliveryMode == .instantText {
             behaviorInstructions = [
-                Self.instantTextBehaviorInstructions,
+                answerMode == .recall
+                    ? Self.recallInstructions + "\n\n" + Self.instantRecallInstructions
+                    : Self.instantTextBehaviorInstructions,
                 configuration.additionalBehaviorInstructions
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             ]
@@ -607,6 +642,7 @@ struct LiveAssistantClient: Sendable {
                 apiKey: apiKey,
                 plan: plan,
                 question: otherSpeakerText,
+                answerMode: answerMode,
                 basedOnSequence: basedOnSequence,
                 usefulnessDeadline: usefulnessDeadline,
                 onInstantText: onInstantText
@@ -792,7 +828,7 @@ struct LiveAssistantClient: Sendable {
             purpose == .interview,
             trigger == .finalizedTurn,
             webSearchMode == .disabled,
-            answerMode == .grounded
+            answerMode.supportsInstantText
         else {
             return .verified
         }
@@ -803,6 +839,7 @@ struct LiveAssistantClient: Sendable {
         apiKey: String,
         plan: AssistantPromptPlan,
         question: String,
+        answerMode: AssistantAnswerMode,
         basedOnSequence: Int,
         usefulnessDeadline: ContinuousClock.Instant?,
         onInstantText: (@Sendable (
@@ -876,7 +913,7 @@ struct LiveAssistantClient: Sendable {
                 generationMilliseconds: generationMilliseconds,
                 firstRenderableTextMilliseconds:
                     firstRenderableTextMilliseconds,
-                answerMode: .grounded,
+                answerMode: answerMode,
                 deliveryMode: .instantText
             )
             return LiveAssistantGeneration(
@@ -959,13 +996,18 @@ struct LiveAssistantClient: Sendable {
         answerMode: AssistantAnswerMode,
         webSearchMode: LiveAssistantWebSearchMode
     ) -> AssistantPromptPlan {
-        let modeCorrection = answerMode == .plausibleRehearsal
-            ? """
+        let modeCorrection = switch answerMode {
+        case .recall:
+            "Keep the brief Recall format. Remove unsupported claims and cite only the sources used. Set usedExtrapolation and spokenCueContainsMetaCommentary to false and plausibleAssumptions to []."
+        case .plausibleRehearsal:
+            """
             Plausible rehearsal remains enabled. Preserve a useful, project-specific draft, complete all five plausibleRehearsalPlan fields, and disclose every unsupported premise in plausibleAssumptions. A citation may anchor a real project while usedExtrapolation remains true for invented actions or results. Keep provenance disclaimers out of the spoken cue and return spokenCueContainsMetaCommentary as false.
             """
-            : """
+        case .grounded:
+            """
             Grounded mode remains enabled. Do not imply unsupported personal experience. Rewrite any meta-commentary about sources, invention, defensibility, or choosing a story into a compact worked "If" conditional with one symptom, leading cause, named alternative, controlled check, exact justified change, and verification replay. State the observation that confirms the cause and the different observation that sends me to the alternative. Name the actual value, buffer, state, counter, boundary, or controlled change instead of a placeholder. Do not return a generic checklist or coaching language such as "Say." The spoken cue must be immediately usable and spokenCueContainsMetaCommentary must be false. Return usedExtrapolation as false and plausibleAssumptions as an empty array.
             """
+        }
         let webSearchCorrection = webSearchMode == .disabled
             ? "Web search remains disabled. Do not use webSearch grounding or return public-web citations."
             : "Use webSearch only when a returned search source directly supports the public claims and include at least one exact source URL."
@@ -1266,7 +1308,7 @@ struct LiveAssistantClient: Sendable {
             )
         }
         if
-            answerMode == .grounded,
+            answerMode != .plausibleRehearsal,
             output.usedExtrapolation == true || !assumptions.isEmpty
         {
             throw LiveAssistantError.invalidGrounding
@@ -1487,60 +1529,39 @@ struct LiveAssistantClient: Sendable {
         answerMode: AssistantAnswerMode,
         languageAssistance: LanguageAssistanceMode = .off
     ) -> [String: Any] {
-        if languageAssistance.isEnabled {
-            var schema = interviewOutputSchema
-            guard
-                var properties = schema["properties"] as? [String: Any],
-                var required = schema["required"] as? [String],
-                var beats = properties["beats"] as? [String: Any]
-            else {
-                return schema
-            }
-            beats["minItems"] = 0
-            beats["maxItems"] = 0
-            properties["beats"] = beats
-            properties["languageAssistance"] = CompanionLanguageAssistance.schema
-            required.append("languageAssistance")
-            schema["properties"] = properties
-            schema["required"] = required
-            return schema
-        }
-        if purpose == .interview, answerMode == .plausibleRehearsal {
-            var schema = interviewOutputSchema
-            guard
-                var properties = schema["properties"] as? [String: Any],
-                var beats = properties["beats"] as? [String: Any],
-                var required = schema["required"] as? [String]
-            else {
-                return schema
-            }
-            beats["minItems"] = 3
-            beats["maxItems"] = 3
-            properties["beats"] = beats
-            properties["plausibleRehearsalPlan"] = rehearsalPlanSchema
-            required.append("plausibleRehearsalPlan")
-            schema["properties"] = properties
-            schema["required"] = required
-            return schema
-        }
-        guard purpose == .meeting else { return interviewOutputSchema }
         var schema = interviewOutputSchema
         guard
             var properties = schema["properties"] as? [String: Any],
             var beats = properties["beats"] as? [String: Any],
-            let required = schema["required"] as? [String]
+            var required = schema["required"] as? [String]
         else {
             return schema
         }
-        properties.removeValue(forKey: "preamble")
-        properties.removeValue(forKey: "spokenCueContainsMetaCommentary")
-        beats["minItems"] = 3
-        beats["maxItems"] = 5
+        if languageAssistance.isEnabled {
+            beats["minItems"] = 0
+            beats["maxItems"] = 0
+            properties["languageAssistance"] = CompanionLanguageAssistance.schema
+            required.append("languageAssistance")
+        } else if purpose == .meeting {
+            properties.removeValue(forKey: "preamble")
+            properties.removeValue(forKey: "spokenCueContainsMetaCommentary")
+            required.removeAll { $0 == "preamble" || $0 == "spokenCueContainsMetaCommentary" }
+            beats["minItems"] = 3
+            beats["maxItems"] = 5
+        } else if answerMode == .plausibleRehearsal {
+            beats["minItems"] = 3
+            beats["maxItems"] = 3
+            properties["plausibleRehearsalPlan"] = rehearsalPlanSchema
+            required.append("plausibleRehearsalPlan")
+        } else if answerMode == .recall {
+            // An unfinished question requires no placeholder answer. Visible
+            // cues still require two supporting points in the response parser.
+            beats["minItems"] = 0
+            beats["maxItems"] = 2
+        }
         properties["beats"] = beats
         schema["properties"] = properties
-        schema["required"] = required.filter {
-            $0 != "preamble" && $0 != "spokenCueContainsMetaCommentary"
-        }
+        schema["required"] = required
         return schema
     }
 
