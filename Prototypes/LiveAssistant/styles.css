@@ -265,6 +265,25 @@ button:focus-visible {
 .original-only .language-translated { display: none; }
 .original-only .language-source, .is-own-speech .language-source { color: var(--ink); font-size: 26px; max-width: 72ch; }
 .large-reading .language-source, .large-reading .language-translated { font-size: 32px; }
+.reply-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 8px;
+  background: var(--background);
+  font-size: 20px;
+}
+.reply-heading button {
+  background: var(--green);
+  color: var(--background);
+  border: 0;
+  border-radius: 8px;
+  padding: 3px 10px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
 .language-conversation-reply .history-round { padding: 16px 0; }
 .language-conversation-reply .history-round:first-of-type { opacity: 1; }
 .language-conversation-reply .history-round:first-of-type .history-preamble,

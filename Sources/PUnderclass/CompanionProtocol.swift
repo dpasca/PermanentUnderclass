@@ -267,6 +267,7 @@ struct CompanionAssistantSuggestion: Codable, Equatable, Identifiable, Sendable 
     var firstRenderableTextMilliseconds: Int? = nil
     var topicID: String?
     var topicNumber: Int?
+    var replyNumber: Int? = nil
     var inferenceOutcome: CompanionInferenceOutcome? = nil
     var groundingRepairMilliseconds: Int? = nil
     var answerMode: AssistantAnswerMode = .grounded
@@ -307,6 +308,7 @@ struct CompanionAssistantBridge: Codable, Equatable, Sendable {
 }
 
 struct CompanionAssistantDraft: Codable, Equatable, Sendable {
+    var replyNumber: Int? = nil
     let id: String
     let basedOnSequence: Int
     let topicID: String
@@ -433,6 +435,7 @@ actor CompanionEventHub {
     private var subscribers: [UUID: AsyncStream<CompanionStreamItem>.Continuation] = [:]
     private var commandResults: [String: CompanionCommandResponse] = [:]
     private var commandResultOrder: [String] = []
+    private var replyCount = 0
     private var topicCount = 0
     private var topicNumbersByID: [String: Int] = [:]
     private var state: CompanionSnapshot
@@ -609,6 +612,7 @@ actor CompanionEventHub {
         state.transcript = CompanionTranscriptState()
         let event = publish(name: "transcript.cleared", payload: state.transcript)
         state.assistant = CompanionAssistantState()
+        replyCount = 0
         topicCount = 0
         topicNumbersByID.removeAll()
         _ = publish(name: "assistant.state", payload: state.assistant)
@@ -671,8 +675,13 @@ actor CompanionEventHub {
             return nil
         }
         state.assistant.bridge = nil
-        state.assistant.draft = draft
-        return publish(name: "assistant.draft", payload: draft)
+        var numberedDraft = draft
+        if state.assistant.draft?.id != draft.id {
+            replyCount += 1
+        }
+        numberedDraft.replyNumber = replyCount
+        state.assistant.draft = numberedDraft
+        return publish(name: "assistant.draft", payload: numberedDraft)
     }
 
     @discardableResult
@@ -696,6 +705,19 @@ actor CompanionEventHub {
         outcome: CompanionInferenceOutcome? = nil
     ) -> CompanionEvent {
         var numberedSuggestion = suggestion
+        if suggestion.languageAssistance == nil {
+            // The completed instant answer has a fresh UUID, unlike its streaming draft.
+            if let draft = state.assistant.draft,
+               draft.basedOnSequence == suggestion.basedOnSequence,
+               suggestion.deliveryMode == .instantText {
+                numberedSuggestion.replyNumber = draft.replyNumber
+            } else if let existing = state.assistant.suggestionHistory.first(where: { $0.id == suggestion.id }) {
+                numberedSuggestion.replyNumber = existing.replyNumber
+            } else {
+                replyCount += 1
+                numberedSuggestion.replyNumber = replyCount
+            }
+        }
         let evaluationOutcome = outcome
             ?? suggestion.inferenceOutcome
             ?? .suggestion

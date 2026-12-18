@@ -32,3 +32,21 @@ test("Instant draft preserves mode and line breaks and never shows as verified",
   state.snapshot = null;
   assert.equal(draft({ text }).answerMode, "grounded");
 });
+
+test("Reply pulse ignores streaming updates, older replies and reduced motion", () => {
+  const state = { latestReplyNumber: 0 };
+  let reduced = false;
+  const window = { matchMedia: () => ({ matches: reduced }) };
+  const highlight = readFunction("highlightReply", { state, window });
+  let pulses = 0;
+  const panel = { animate() { pulses++; return { cancel() {} }; } };
+  highlight(panel, 1);
+  highlight(panel, 1);
+  highlight(panel, 2);
+  highlight(panel, 1);
+  assert.equal(pulses, 2);
+  reduced = true;
+  highlight(panel, 3);
+  assert.equal(pulses, 2);
+  assert.equal(state.latestReplyNumber, 3);
+});

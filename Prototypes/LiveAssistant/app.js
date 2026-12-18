@@ -123,6 +123,8 @@ const state = {
   mockGeneration: 0,
   mockHistory: [],
   renderedSuggestionID: null,
+  latestReplyNumber: 0,
+  replyPulse: null,
   fallbackTopicNumbers: new Map(),
   nextFallbackTopicNumber: 0,
   topicStartedAtByTopicID: new Map(),
@@ -700,6 +702,7 @@ function draftSuggestionFor(draft) {
   if (!draft?.text) return null;
   return {
     id: draft.id,
+    replyNumber: draft.replyNumber,
     basedOnSequence: draft.basedOnSequence,
     topicID: draft.topicID,
     question: draft.question,
@@ -1137,6 +1140,8 @@ function renderSuggestionStack(assistant) {
     return null;
   }
 
+  $("#replyLabel").textContent = current.replyNumber ? `REPLY #${current.replyNumber}` : "RESPONSE CUE";
+  highlightReply($("#answerCard"), current.replyNumber);
   const recall = current.answerMode === "recall";
   $("#answerCard").classList.toggle("is-recall", recall);
   $("#answerQuestion").textContent = current.question;
@@ -1223,7 +1228,7 @@ function renderSuggestionStack(assistant) {
   if (state.renderedSuggestionID !== current.id) {
     state.renderedSuggestionID = current.id;
     $(".teleprompter").scrollTop = 0;
-    if (recall) return current;
+    if (recall || current.replyNumber || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return current;
     $("#answerCard").animate(
       [{ opacity: 0.45, transform: "translateY(-5px)" }, { opacity: 1, transform: "translateY(0)" }],
       { duration: 260, easing: "ease-out" }
@@ -1318,6 +1323,18 @@ function originalPassagesForTurn(turn) {
   return turn.text ? [{source: turn.text, translation: "", isComplete: !turn.partial}] : [];
 }
 
+function highlightReply(panel, number) {
+  if (!number || number <= state.latestReplyNumber || panel.hidden) return;
+  state.latestReplyNumber = number;
+  state.replyPulse?.cancel();
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const glow = { boxShadow: "inset 0 0 0 3px #6fe69b, inset 0 0 42px #6fe69b35" };
+  const clear = { boxShadow: "inset 0 0 0 0 transparent, inset 0 0 0 transparent" };
+  state.replyPulse = panel.animate([glow, clear, glow, clear], {
+    duration: 1800, easing: "ease-in-out"
+  });
+}
+
 function renderConversationReplies(panel, assistant, session) {
   const suggestions = answerHistoryFor(assistant).filter((item) => !item.languageAssistance);
   const key = JSON.stringify([suggestions, assistant?.bridge, assistant?.draft, assistant?.phase,
@@ -1325,6 +1342,17 @@ function renderConversationReplies(panel, assistant, session) {
   if (panel.dataset.suggestionId === key) return;
   panel.dataset.suggestionId = key;
   const heading = document.createElement("h2"); heading.textContent = "Reply support";
+  const number = suggestions[0]?.replyNumber;
+  if (number) {
+    heading.className = "reply-heading";
+    heading.textContent = "Latest reply ";
+    const jump = document.createElement("button");
+    jump.textContent = `#${number}`;
+    jump.title = "Jump to latest reply";
+    jump.onclick = () => { panel.scrollTop = 0; };
+    heading.append(jump);
+    highlightReply(panel, number);
+  }
   const status = document.createElement("p");
   status.textContent = !session.assistantAvailable ? "Add your selected assistant provider’s key in the Mac app to enable replies."
     : session.suggestionsPaused ? "Reply support paused"
@@ -1337,7 +1365,9 @@ function renderConversationReplies(panel, assistant, session) {
   }
   suggestions.forEach((suggestion, index) => {
     const round = createHistoryRound(suggestion, index);
-    round.querySelector("small").textContent = index === 0 ? "CURRENT REPLY" : "EARLIER REPLY";
+    const label = index === 0 ? "CURRENT REPLY" : "EARLIER REPLY";
+    round.querySelector("small").textContent = suggestion.replyNumber
+      ? `${label} #${suggestion.replyNumber}` : label;
     const notice = document.createElement("p");
     notice.className = "reply-grounding";
     notice.textContent = suggestion.answerMode === "plausibleRehearsal"
@@ -1726,6 +1756,7 @@ function renderAssistant(assistant, paused = state.snapshot?.session?.suggestion
 function renderSnapshot(snapshot) {
   if (state.snapshot?.streamId !== snapshot.streamId) {
     state.renderedSuggestionID = null;
+    state.latestReplyNumber = 0;
     state.fallbackTopicNumbers.clear();
     state.nextFallbackTopicNumber = 0;
     state.topicStartedAtByTopicID.clear();
@@ -1788,6 +1819,10 @@ function applyEnvelope(envelope) {
       renderAssistant(state.snapshot.assistant);
       break;
     case "transcript.cleared":
+      state.latestReplyNumber = 0;
+      state.snapshot.assistant.suggestionHistory = [];
+      state.snapshot.assistant.suggestion = null;
+      state.snapshot.assistant.draft = null;
       state.snapshot.transcript = payload;
       state.snapshot.assistant.translationHistory = [];
       state.snapshot.assistant.stoppedTranslationHistory = null;
@@ -1999,6 +2034,7 @@ function renderMockScenario(index) {
     trigger: "partialTranscript",
     totalLatencyMilliseconds: scenario.totalLatencyMilliseconds || 1_440,
     topicID: `mock-topic-${state.mockGeneration}`,
+    replyNumber: state.mockGeneration,
     topicNumber: state.mockGeneration
   };
   state.mockHistory = [suggestion, ...state.mockHistory].slice(0, 4);

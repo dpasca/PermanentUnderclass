@@ -359,8 +359,11 @@ final class CompanionTests: XCTestCase {
         let publishedDraft = await hub.assistantDrafted(draft)
         let event = try XCTUnwrap(publishedDraft)
         XCTAssertEqual(event.name, "assistant.draft")
+        var expectedDraft = draft
+        expectedDraft.replyNumber = 1
+        _ = await hub.assistantDrafted(draft)
         var snapshot = await hub.snapshot()
-        XCTAssertEqual(snapshot.assistant.draft, draft)
+        XCTAssertEqual(snapshot.assistant.draft, expectedDraft)
 
         let staleDraft = CompanionAssistantDraft(
             id: "draft-stale",
@@ -376,16 +379,13 @@ final class CompanionTests: XCTestCase {
         let staleEvent = await hub.assistantDrafted(staleDraft)
         XCTAssertNil(staleEvent)
         snapshot = await hub.snapshot()
-        XCTAssertEqual(snapshot.assistant.draft, draft)
+        XCTAssertEqual(snapshot.assistant.draft, expectedDraft)
 
-        _ = await hub.assistantSuggested(
-            answerSuggestion(
-                id: "answer-1",
-                sequence: 14,
-                topicID: "other-turn-1"
-            )
-        )
+        var answer = answerSuggestion(id: "answer-1", sequence: 14, topicID: "other-turn-1")
+        answer.deliveryMode = .instantText
+        _ = await hub.assistantSuggested(answer)
         snapshot = await hub.snapshot()
+        XCTAssertEqual(snapshot.assistant.suggestion?.replyNumber, 1)
         XCTAssertNil(snapshot.assistant.draft)
     }
 
@@ -661,6 +661,7 @@ final class CompanionTests: XCTestCase {
             snapshot.assistant.suggestionHistory.map(\.topicNumber),
             [2, 1, 1]
         )
+        XCTAssertEqual(snapshot.assistant.suggestionHistory.map(\.replyNumber), [3, 2, 1])
     }
 
     func testRecallStartsOnFirstPauseAndRefreshesChangedQuestions() {
