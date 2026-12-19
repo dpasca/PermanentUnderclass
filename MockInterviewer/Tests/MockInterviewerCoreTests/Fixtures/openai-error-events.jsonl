@@ -1,0 +1,4 @@
+{"type":"error","event_id":"evt_e1","error":{"type":"invalid_request_error","code":"input_audio_buffer_commit_empty","message":"Error committing input audio buffer: buffer too small.","param":null,"event_id":null}}
+{"type":"error","event_id":"evt_e2","error":{"type":"invalid_request_error","code":"invalid_api_key","message":"Incorrect API key provided: sk-proj-0000000000000000.","param":null,"event_id":null}}
+{"type":"response.done","event_id":"evt_e3","response":{"id":"resp_fail","status":"failed","status_details":{"type":"failed","error":{"type":"server_error","code":"server_error","message":"Synthetic server failure."}}}}
+{"type":"response.done","event_id":"evt_e4","response":{"id":"resp_cancel","status":"cancelled","status_details":{"type":"cancelled","reason":"client_cancelled"}}}
