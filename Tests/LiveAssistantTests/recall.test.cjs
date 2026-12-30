@@ -50,3 +50,26 @@ test("Reply pulse ignores streaming updates, older replies and reduced motion", 
   assert.equal(pulses, 2);
   assert.equal(state.latestReplyNumber, 3);
 });
+
+test("reply timeout is visible and clears on the next request", () => {
+  const status = readFunction("replyStatus", { replyTimedOut: readFunction("replyTimedOut") });
+  const session = { isListening: true, assistantAvailable: true };
+  const assistant = { phase: "idle", lastEvaluationOutcome: "timedOut" };
+  assert.match(status(assistant, session), /Reply timed out/);
+  session.isListening = false;
+  assert.doesNotMatch(status(assistant, session), /still live/);
+  assistant.phase = "working";
+  assert.equal(status(assistant, session), "Preparing a reply…");
+  assistant.phase = "ready";
+  assert.doesNotMatch(status(assistant, session), /timed out/);
+});
+
+test("Try first is available only for Grounded interview replies", () => {
+  const available = readFunction("practiceAvailable");
+  const session = { purpose: "interview", answerMode: "grounded", replySuggestionsEnabled: true };
+  assert.equal(available(session), true);
+  assert.equal(available({...session, purpose: "meeting"}), false);
+  assert.equal(available({...session, answerMode: "recall"}), false);
+  assert.equal(available({...session, replySuggestionsEnabled: false}), false);
+  assert.equal(available({...session, languageAssistanceMode: "translationAndReplies"}), false);
+});

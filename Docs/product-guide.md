@@ -102,7 +102,7 @@ the result as a rehearsal to verify, and the structured result carries the
 material assumptions separately. Extreme financial, popularity, and
 performance claims remain forbidden.
 
-When Grounded mode lacks support for a requested past incident, it still
+When Full answer mode lacks support for a requested past incident, it still
 returns an immediately usable answer: a compact first-person conditional with
 a concrete symptom, likely cause, discriminating check, justified change, and
 verification. It does not lecture about source limits, invention, or what story
@@ -141,22 +141,41 @@ Google's associated Search Suggestions widget in a script-disabled sandbox.
 Those widgets and Gemini grounding links are transient and are not written to
 interview session archives.
 
-With OpenAI live transcription active, Recall starts checking the interviewer's
+With OpenAI live transcription active, Memory cues mode starts checking the interviewer's
 partial transcript at the 400 ms pause. The 800 ms pause catches late or
 changed partials and is the first check for other answer modes. The final-turn
-boundary remains 3 seconds. OpenAI uses Priority `gpt-6.2-sol` for Recall and
-`gpt-5.6-luna` for other answer modes, both at low reasoning through the
-Responses API. Recall costs more per token. The Gemini option
+boundary remains 3 seconds.
+
+In **Interview → Live interview**, use the model picker beside the answer
+mode before starting capture or replay. PU remembers the OpenAI model for
+each mode independently. Memory cues mode defaults to GPT-6.2 Sol. Full answer and
+Plausible rehearsal default to GPT-5.6 Luna. All three modes also offer
+GPT-6.3 Astra. These options use low reasoning and Priority. The change
+applies to interview answers, including replay answers. Meeting cues,
+transcription, early bridges and scenario generation keep their own models.
+Live Display shows the active suggestion model beside the capture status.
+
+Choose the suggestion provider in Settings. The Gemini option
 uses `gemini-3.7-flash` at medium thinking through the Interactions API.
 With a Gemini key but no OpenAI key, capture and transcription remain local and
 the Gemini request starts when the completed turn's local transcript is ready.
 The finalized turn remains a fallback. A completed partial cue suppresses a
-redundant final request. Recall checks again if the final transcript changes
+redundant final request. Memory cues mode checks again if the final transcript changes
 the words, so a correction or second question can replace the first cue.
 With Instant Text enabled, a still-running verified
 partial is retained while a finalized plain-text request races it; the first
-completed cue wins and cancels the other request. Without that hedge, an exact
-partial/final duplicate is coalesced rather than billed twice. The user's speech stays visible in the
+completed cue wins and cancels the other request.
+
+In live Full answer interviews using Verified delivery without translation or
+web search, PU checks again 900 ms after the 800 ms pause. If no answer is
+ready, it requests a shorter verified reply from the selected model using
+the latest partial. If there was no backup at the pause and finalization leaves
+three seconds or less, PU can start the backup then. The first usable reply
+wins for matching text. Changed final wording can trigger a fresh evaluation.
+The backup adds up to one generation per turn and can incur charges. A provider
+outage can affect both requests.
+
+The user's speech stays visible in the
 transcript and its concrete details override a conflicting retained draft;
 generic wording affects only the final style pass. Explicit speaker and
 capture-purpose state provides this routing; there is no keyword or regex gate.
@@ -165,11 +184,10 @@ when both Plausible Rehearsal and its own switch are active. A new interviewer
 turn cancels work for the previous turn, while the early opener and full answer
 use independent requests so the fast lane cannot reduce the full cue's quality.
 The full interview cue has a six-second usefulness deadline measured from the
-end of the interviewer's speech. A late first response or grounding repair is
-silently withheld as stale, while an early bridge already on screen remains
-available to fill the pause.
-For live memory prompts, select **Interview → Answer Mode → Recall** before
-starting capture. Recall aims for 12 to 25 words across an anchor and two
+end of the interviewer's speech. Live Display reports a timeout if the reply
+misses that deadline. Any early bridge already on screen remains visible.
+For live memory prompts, select **Interview → Answer Mode → Memory cues** before
+starting capture. Memory cues mode aims for 12 to 25 words across an anchor and two
 details. It uses the transcript and references to distinguish decisions,
 delegated implementation and verification, and calls out uncertain facts.
 The highlighted anchor comes first. Two details follow. The heading flags
@@ -178,17 +196,18 @@ same question. Previous topics are still available below the current cue.
 With OpenAI, **Instant text stream** can show an unverified draft while the
 structured cue is pending. Check the draft against your own recollection.
 
-Grounded and Plausible Rehearsal results start with a brief spoken preamble and follow with
-two or three labeled beats rather than polished prose; Plausible Rehearsal uses
-exactly three. The preamble gives the direct answer or qualifies an important
-version, assumption, scope, or contrast; the beats then preserve concrete
-evidence, mechanics, caveats, and checks. The wording uses ordinary vocabulary,
-short clauses, contractions, and precise technical nouns only where they add
-real meaning. When recent candidate speech provides a useful sample, the cue
-uses only its broad sentence length and formality as a final style check. It is
-explicitly told not to reuse generic framing, slogans, self-description, or a
-topic merely because the candidate said it recently, and it still excludes
-hesitation, errors, and filler.
+Full answer gives one conversational answer. A simple follow-up can take a
+single sentence. When experience is unclear, the cue can acknowledge that
+limit and offer a practical first step. Plausible Rehearsal keeps its opener
+and three supporting points.
+
+Full answer suggestions appear immediately by default. The reply number flashes
+twice on each new reply unless reduced motion is enabled. Choose **Try first**
+in Live Display to hide each new answer until you press **Show suggestion**.
+Press **Try first** again for automatic display. This control only changes
+the current page. Generation and billing continue while answers are hidden.
+Turn off **Reply support** to stop generating suggestions.
+
 Meeting Assistant retains its direct three-to-five beat response outline. This
 makes it possible to compare substance without reading a script. The
 newest card appears first and the host retains three previous cards in the
@@ -293,7 +312,7 @@ explicit:
   corresponding live assistant. Interview spoken language remains a separate
   speech-recognition setting and is not inferred from the resume.
 - **Answer Mode** includes an opt-in **Instant text stream (experimental)**
-  switch for Grounded and Recall OpenAI interviews. It streams a clearly marked plain-text
+  switch for Full answer and Memory cues OpenAI interviews. It streams a clearly marked plain-text
   draft on finalized turns with search off when the verified partial has not
   already produced a cue. The two requests race and the first completed cue
   wins, so a slow turn may briefly consume two OpenAI requests. Verified
@@ -516,11 +535,11 @@ The proof of concept includes:
   appears after the completed turn is transcribed. A **Finish My Turn** button
   supplies a manual boundary for controlled comparisons.
 - Meeting Assistant and Answer Mirror check an other-speaker partial after a
-  400 ms pause for Recall or 800 ms otherwise when OpenAI supplies live text,
+  400 ms pause for Memory cues or 800 ms otherwise when OpenAI supplies live text,
   then use the finalized turn as a fallback. Instant Text retains a still-running
   verified partial and races it with the finalized plain-text stream; a cue
   already completed from the partial suppresses the fallback unless the
-  finalized question changes in Recall. Other unchanged
+  finalized question changes in Memory cues. Other unchanged
   partial/final pairs are coalesced. In Gemini-only mode, the check starts after local
   transcription returns the completed turn. The selected capture purpose
   chooses the model-backed behavior explicitly; the user's turns never replace

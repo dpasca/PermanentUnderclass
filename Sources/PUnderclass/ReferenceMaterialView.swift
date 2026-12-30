@@ -44,7 +44,7 @@ struct ReferenceMaterialView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
-                "Answer Mirror may attach a draft to a plausible project or work setting and fill in likely actions and outcomes. The assistant display will mark every such cue as a rehearsal draft, but you must replace or verify the invented details before using them as facts. This choice stays enabled for future interviews until you switch back to Grounded."
+                "Answer Mirror may attach a draft to a plausible project or work setting and fill in likely actions and outcomes. The assistant display will mark every such cue as a rehearsal draft, but you must replace or verify the invented details before using them as facts. This choice stays enabled for future interviews until you choose Full answer or Memory cues."
             )
         }
         .onAppear {
@@ -115,7 +115,7 @@ struct ReferenceMaterialView: View {
             return "Set local transcription context before capture. Live suggestions need the selected provider's API key."
         }
         if !controller.capability.isCloudEnabled {
-            return "Transcription stays local; \(controller.liveAssistantModel) can suggest a response after each completed turn."
+            return "Transcription stays local; \(controller.assistantModel(for: purpose)) can suggest a response after each completed turn."
         }
         return purpose == .meeting
             ? "Give transcription and Meeting Assistant the context they need before the conversation starts."
@@ -168,7 +168,7 @@ struct ReferenceMaterialView: View {
 
             interviewDisclosure(
                 title: "Answer style and speech settings",
-                detail: "\(controller.assistantAnswerMode.title) answers · speech hints are optional",
+                detail: "\(controller.assistantAnswerMode.title) · speech hints are optional",
                 systemImage: "slider.horizontal.3",
                 isExpanded: $showsAnswerSettings
             ) {
@@ -960,11 +960,7 @@ struct ReferenceMaterialView: View {
                         || controller.syntheticInterviewState.isActive
                 )
 
-                if controller.assistantAnswerMode == .recall && controller.liveAssistantProvider == .openAI {
-                    Text("Recall uses \(LiveAssistantConfiguration.recall.model) on Priority. It costs more per token than the standard \(LiveAssistantConfiguration.production.model) cues.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
+                InterviewModelPicker(controller: controller)
 
                 if controller.assistantAnswerMode == .plausibleRehearsal {
                     Label(

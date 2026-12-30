@@ -145,6 +145,14 @@ final class PUnderclassAppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        // The diagnostic has no controller, gateway or hotkeys of its own.
+        if MeetingCaptureSelfTestRunner.isRequested {
+            let runner = MeetingCaptureSelfTestRunner()
+            meetingCaptureSelfTest = runner
+            runner.start()
+            return
+        }
+
         guard instanceCoordinator.isPrimary else {
             if !instanceCoordinator.activatePrimary() {
                 NSLog(
@@ -176,10 +184,6 @@ final class PUnderclassAppDelegate: NSObject, NSApplicationDelegate {
         if DictationSelfTestRunner.isRequested {
             let runner = DictationSelfTestRunner()
             dictationSelfTest = runner
-            runner.start()
-        } else if MeetingCaptureSelfTestRunner.isRequested {
-            let runner = MeetingCaptureSelfTestRunner()
-            meetingCaptureSelfTest = runner
             runner.start()
         }
     }

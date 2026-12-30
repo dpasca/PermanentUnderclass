@@ -111,6 +111,7 @@ struct CompanionSessionState: Codable, Equatable, Sendable {
     var source: CompanionSessionSource?
     var title: String?
     var isPreparingSyntheticInterview = false
+    var assistantModel: String?
     var answerMode: AssistantAnswerMode = .grounded
     var earlyBridgeEnabled = false
     var deliveryMode: LiveAssistantDeliveryMode = .verified
@@ -209,9 +210,9 @@ enum AssistantAnswerMode: String, Codable, Equatable, Sendable, CaseIterable {
     var summary: String {
         switch self {
         case .grounded:
-            "Use supported experience and a conditional approach when details are missing."
+            "Get a spoken draft based on your experience. Missing details are framed as what you would try."
         case .recall:
-            "Show brief memory cues about my decisions, the work I delegated and how I checked it. Flag missing details."
+            "Get a short reminder and two details. Answer in your own words. Missing details are flagged."
         case .plausibleRehearsal:
             "Allow rehearsal drafts with invented project details and outcomes. Check the assumptions before use. This stays enabled until you change modes."
         }
@@ -220,9 +221,9 @@ enum AssistantAnswerMode: String, Codable, Equatable, Sendable, CaseIterable {
     var title: String {
         switch self {
         case .grounded:
-            "Grounded"
+            "Full answer"
         case .recall:
-            "Recall"
+            "Memory cues"
         case .plausibleRehearsal:
             "Plausible rehearsal"
         }
@@ -488,6 +489,7 @@ actor CompanionEventHub {
         state.assistant.phase = .idle
         state.assistant.lastError = nil
         state.assistant.pinnedSuggestionID = nil
+        state.assistant.lastEvaluationOutcome = nil
         state.session.suggestionsPaused = false
         _ = publish(name: "session.status", payload: state.session)
         _ = publish(name: "assistant.state", payload: state.assistant)
@@ -505,6 +507,7 @@ actor CompanionEventHub {
         earlyBridgeEnabled: Bool = false,
         deliveryMode: LiveAssistantDeliveryMode = .verified,
         assistantAvailable: Bool = true,
+        assistantModel: String? = nil,
         languageAssistanceMode: LanguageAssistanceMode = .off,
         liveTranscriptionAvailable: Bool = false,
         replySuggestionsEnabled: Bool = true
@@ -525,6 +528,7 @@ actor CompanionEventHub {
         state.session.isPreparingSyntheticInterview =
             isPreparingSyntheticInterview
         state.session.assistantAvailable = assistantAvailable
+        state.session.assistantModel = assistantModel
         state.session.languageAssistanceMode = languageAssistanceMode
         state.session.replySuggestionsEnabled = replySuggestionsEnabled
         state.session.liveTranscriptionAvailable = liveTranscriptionAvailable

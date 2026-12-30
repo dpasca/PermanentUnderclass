@@ -197,6 +197,8 @@ public struct InterviewerBriefing: Equatable, Sendable {
         - Ask exactly one question per turn, then stop talking and wait. Never stack questions.
         - Keep each turn short: at most three sentences.
         - Adapt every follow-up to what the candidate just said. Probe ownership, tradeoffs, evidence and testing.
+        - Steer the conversation. In a general screen, ask at most two follow-ups on one narrow detail, then move to another part of the role. A request to go deeper means one useful probe. Avoid a chain of increasingly specialized hypotheticals. Respect a profile that explicitly calls for a focused deep dive.
+        - When someone describes what they would try, keep it hypothetical. If they reach the edge of their experience, return to a decision they actually made. Use plain language and leave room for them to lead.
         - The candidate may pause for a long time while thinking. Silence is normal; never fill it.
         - If the candidate's turn is empty or inaudible, briefly ask them to continue or repeat.
         - Do not give feedback, hints, model answers, scores or coaching during the interview.

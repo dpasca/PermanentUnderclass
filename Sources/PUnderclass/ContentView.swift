@@ -278,7 +278,7 @@ struct ContentView: View {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(controller.liveAssistantProvider.title)
                         .font(.caption.weight(.semibold))
-                    Text(controller.liveAssistantModel)
+                    Text(controller.assistantModel(for: purpose))
                         .font(.caption2.monospaced())
                 }
                 .foregroundStyle(.secondary)
@@ -313,9 +313,9 @@ struct ContentView: View {
         if controller.isLiveAssistantAvailable {
             return switch purpose {
             case .meeting:
-                "Meeting Assistant uses \(controller.liveAssistantModel) after each completed turn and may search the web when useful. Word-by-word live text and generated replays still require OpenAI."
+                "Meeting Assistant uses \(controller.assistantModel(for: purpose)) after each completed turn and may search the web when useful. Word-by-word live text and generated replays still require OpenAI."
             case .interview:
-                "Answer Mirror uses \(controller.liveAssistantModel) after each completed turn without web search, prioritizing your interview references. Word-by-word live text and generated replays still require OpenAI."
+                "Answer Mirror uses \(controller.assistantModel(for: purpose)) after each completed turn without web search, prioritizing your interview references. Word-by-word live text and generated replays still require OpenAI."
             }
         }
         return switch purpose {
@@ -435,15 +435,29 @@ struct ContentView: View {
                     )
                 }
 
-                Text(captureDescription(for: purpose))
+                if purpose == .interview {
+                    InterviewModelPicker(controller: controller)
+                        .controlSize(.small)
+                } else {
+                    Text("Meeting Assistant · \(controller.assistantModel(for: purpose))\(controller.isLiveAssistantAvailable ? "" : " · Off")")
+                        .font(.callout.weight(.medium))
+                }
+                Text(transcriptionSummary(for: purpose))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .help(captureDescription(for: purpose))
             }
 
             Spacer(minLength: 8)
 
-            companionDisplayControls(for: purpose)
+            VStack(alignment: .leading, spacing: 5) {
+                companionDisplayControls(for: purpose)
+                if purpose == .interview {
+                    Button("Open Mock Interviewer", action: openMockInterviewer)
+                        .help("Launch the practice app. Start Interview here before starting the mock session.")
+                }
+            }
 
             Image(systemName: "headphones")
                 .font(.callout.weight(.medium))
@@ -503,6 +517,30 @@ struct ContentView: View {
         return controller.usesHostedLiveTranscription(for: purpose)
             ? "Ready"
             : "Local transcript ready"
+    }
+
+    private func openMockInterviewer() {
+        let workspace = NSWorkspace.shared
+        let identifier = "com.newtypekk.mockinterviewer"
+        let app = Bundle.main.bundleURL
+        let candidates = [
+            app.deletingLastPathComponent().appendingPathComponent("MockInterviewer.app"),
+            app.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("MockInterviewer/.build/MockInterviewer.app")
+        ]
+        guard let url = workspace.urlForApplication(withBundleIdentifier: identifier)
+            ?? candidates.first(where: { Bundle(url: $0)?.bundleIdentifier == identifier })
+        else {
+            controller.errorMessage = "Mock Interviewer was not found. Install MockInterviewer.app in Applications or build it from the MockInterviewer folder."
+            return
+        }
+        workspace.openApplication(at: url, configuration: .init()) { _, error in
+            if let error {
+                DispatchQueue.main.async {
+                    controller.errorMessage = "Could not open Mock Interviewer. \(error.localizedDescription)"
+                }
+            }
+        }
     }
 
     private func companionDisplayControls(
@@ -579,6 +617,14 @@ struct ContentView: View {
         return controller.usesHostedLiveTranscription(for: purpose)
             ? .green
             : .blue
+    }
+
+    private func transcriptionSummary(for purpose: CapturePurpose) -> String {
+        let final = controller.resolvedCaptureEngine.shortLabel
+        if controller.usesHostedLiveTranscription(for: purpose) {
+            return "Live · \(RealtimeTranscriptionClient.model)    Final · \(final)"
+        }
+        return "Local transcript · \(final) after each turn"
     }
 
     private func captureDescription(for purpose: CapturePurpose) -> String {

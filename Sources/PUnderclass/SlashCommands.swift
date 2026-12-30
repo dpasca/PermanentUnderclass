@@ -1369,13 +1369,13 @@ final class SlashCommandRegistry {
                 "assistant.answer-mode.\(mode.rawValue)",
                 "assistant.answer-mode.\(mode.rawValue)",
                 nil,
-                "Use \(mode.title) Answers",
+                "Use \(mode.title)",
                 mode.summary,
                 .preparation,
                 mode == .plausibleRehearsal ? "wand.and.stars" : "checkmark.shield",
-                ["interview", "answer mirror", "rehearsal"],
+                ["interview", "answer mirror", "rehearsal", mode.rawValue],
                 isCurrent
-                    ? "\(mode.title) answers are already selected."
+                    ? "Already using \(mode.title)."
                     : configurationReason,
                 mode == .plausibleRehearsal
                     ? SlashCommandConfirmation(
@@ -1409,7 +1409,7 @@ final class SlashCommandRegistry {
         )
 
         let instantTextBaseReason = !controller.assistantAnswerMode.supportsInstantText
-            ? "Instant text is available in Grounded and Recall modes."
+            ? "Instant text is available in Full answer and Memory cues modes."
             : controller.liveAssistantProvider != .openAI
                 ? "Instant text requires OpenAI as the suggestion provider."
                 : configurationReason
@@ -1545,7 +1545,7 @@ final class SlashCommandRegistry {
                 nil,
                 "Use \(provider.title) for Suggestions",
                 provider == .openAI
-                    ? "Use \(LiveAssistantConfiguration.recall.model) for Recall and \(provider.model) for other cues."
+                    ? "Use \(controller.interviewModel.configuration.model) for interviews in \(controller.interviewMode.title) mode and \(provider.model) for meetings."
                     : "Select \(provider.model) for Meeting Assistant and Answer Mirror cues.",
                 .audio,
                 "sparkles",

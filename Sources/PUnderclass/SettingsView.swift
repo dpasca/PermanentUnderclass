@@ -223,11 +223,10 @@ private struct OpenAISettings: View {
                             || controller.syntheticInterviewState.isActive
                     )
 
-                    Text(
-                        "\(controller.liveAssistantModel) · \(controller.liveAssistantProvider.reasoningDescription)"
-                    )
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                    InterviewModelPicker(controller: controller)
+                    Text("Meeting Assistant · \(controller.assistantModel(for: .meeting)) · \(controller.liveAssistantProvider.reasoningDescription)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
 
                     if !controller.hasLiveAssistantAPIKey {
                         Label(
@@ -636,5 +635,38 @@ struct LocalModelPreparationHints: View {
         }
         .font(.caption)
         .foregroundStyle(isFailed ? Color.orange : Color.secondary)
+    }
+}
+
+struct InterviewModelPicker: View {
+    @ObservedObject var controller: MeetingController
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("\(controller.interviewMode.title)")
+                .fontWeight(.medium)
+                .foregroundStyle(.secondary)
+            if controller.liveAssistantProvider == .openAI {
+                Picker("Answer model", selection: Binding(
+                    get: { controller.interviewModel },
+                    set: controller.setInterviewModel
+                )) {
+                    ForEach(InterviewAnswerModel.allCases, id: \.self) { model in
+                        Text("\(model.title) · Low").tag(model)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .disabled(controller.isListening || controller.syntheticInterviewState.isActive)
+                .help("OpenAI · Low reasoning · Priority. Saved separately for each interview mode. Change between sessions.")
+            } else {
+                Text("Gemini 3.7 Flash · Medium")
+                    .help("Change the suggestion provider in Settings.")
+            }
+            if !controller.isLiveAssistantAvailable {
+                Text("Off")
+                    .foregroundStyle(.orange)
+            }
+        }
     }
 }

@@ -150,7 +150,34 @@ final class AudioBufferWatchdog {
     }
 }
 
-final class MicrophoneCapture {
+protocol LiveMicrophoneCapturing: AnyObject {
+    var hasReceivedBuffer: Bool { get }
+    func start(
+        onBuffer: @escaping (AVAudioPCMBuffer) -> Void,
+        onFirstBuffer: @escaping () -> Void,
+        onConfigurationChange: @escaping () -> Void,
+        onStall: @escaping () -> Void,
+        completion: @escaping (Result<Void, Error>) -> Void
+    )
+    func stop()
+}
+
+extension CaptureSessionMicrophoneCapture: LiveMicrophoneCapturing {
+    // Default device changes are already monitored by MeetingController.
+    func start(
+        onBuffer: @escaping BufferHandler,
+        onFirstBuffer: @escaping FirstBufferHandler,
+        onConfigurationChange: @escaping () -> Void,
+        onStall: @escaping StallHandler,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        start(onBuffer: onBuffer, onFirstBuffer: onFirstBuffer, onStall: onStall) {
+            completion($0.map { _ in () })
+        }
+    }
+}
+
+final class MicrophoneCapture: LiveMicrophoneCapturing {
     typealias BufferHandler = (AVAudioPCMBuffer) -> Void
     typealias FirstBufferHandler = () -> Void
     typealias ConfigurationChangeHandler = () -> Void

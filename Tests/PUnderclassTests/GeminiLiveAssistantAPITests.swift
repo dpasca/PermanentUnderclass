@@ -449,6 +449,27 @@ final class GeminiLiveAssistantAPITests: XCTestCase {
         XCTAssertEqual(highClient.configuredReasoningEffort, .high)
     }
 
+    func testInterviewModelsAreIndependentAndPreserveDefaults() {
+        let name = "InterviewModels.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        XCTAssertEqual(InterviewAnswerModel.stored(for: .grounded, defaults: defaults), .luna)
+        XCTAssertEqual(InterviewAnswerModel.stored(for: .recall, defaults: defaults), .sol)
+        let key = InterviewAnswerModel.preferenceKey(for: .grounded)
+        for model in InterviewAnswerModel.allCases {
+            defaults.set(model.rawValue, forKey: key)
+            let selected = InterviewAnswerModel.stored(for: .grounded, defaults: defaults)
+            XCTAssertEqual(selected, model)
+            XCTAssertEqual(selected.configuration.reasoningEffort, .low)
+            XCTAssertEqual(selected.configuration.serviceTier, "priority")
+            XCTAssertEqual(InterviewAnswerModel.stored(for: .recall, defaults: defaults), .sol)
+            XCTAssertEqual(InterviewAnswerModel.stored(for: .plausibleRehearsal, defaults: defaults), .luna)
+        }
+        defaults.set("unknown", forKey: key)
+        XCTAssertEqual(InterviewAnswerModel.stored(for: .grounded, defaults: defaults), .luna)
+        XCTAssertEqual(InterviewAnswerModel.astra.configuration.model, "gpt-6.3-astra")
+    }
+
     func testAssistantProviderPreferenceDefaultsSafelyAndRestoresGemini() {
         let suiteName = "GeminiLiveAssistantAPITests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

@@ -105,6 +105,26 @@ struct AssistantGenerationArbitrationState: Equatable, Sendable {
 }
 
 enum AssistantGenerationHedgePolicy {
+    static let backupDelayMilliseconds = 900
+
+    static func compactContext(_ context: String) -> String {
+        context + "\nGive me a brief, natural answer I can build on. Use short sentences. If you need a breath, put a period there. Leave out side details. Keep the same evidence requirements."
+    }
+
+    // Final ASR can consume most of the six-second window. Race one
+    // shorter verified response only when the normal reply is at risk.
+    static func needsCompactBackup(
+        purpose: CapturePurpose,
+        trigger: CompanionAssistantTrigger,
+        mode: AssistantAnswerMode,
+        delivery: LiveAssistantDeliveryMode,
+        remainingMilliseconds: Int
+    ) -> Bool {
+        purpose == .interview && trigger == .finalizedTurn
+            && mode == .grounded && delivery == .verified
+            && (1...3_000).contains(remainingMilliseconds)
+    }
+
     static func shouldStartFinalizedTurnHedge(
         trigger: CompanionAssistantTrigger,
         resolvedDeliveryMode: LiveAssistantDeliveryMode,

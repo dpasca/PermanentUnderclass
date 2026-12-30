@@ -129,6 +129,8 @@ const state = {
   nextFallbackTopicNumber: 0,
   topicStartedAtByTopicID: new Map(),
   replyFocus: false,
+  tryFirst: false,
+  revealedTopic: null,
   assistanceCommandPending: false,
   mockElapsedSeconds: 24 * 60 + 18
 };
@@ -281,23 +283,23 @@ function renderInferenceStatus() {
     return;
   }
 
+  if (!session?.isListening) {
+    setInferenceStatus(
+      "off",
+      "CAPTURE STOPPED · INFERENCE OFF",
+      "Capture is stopped",
+      `Start a live ${meeting ? "meeting" : "interview"} or generated replay in the Mac app.`,
+      checkCount
+    );
+    return;
+  }
+
   if (session?.suggestionsPaused) {
     setInferenceStatus(
       "off",
       "INFERENCE PAUSED",
       "No inference is happening",
       `Transcript capture continues, but ${otherSpeaker} moments are not sent to ${assistantName}.`,
-      checkCount
-    );
-    return;
-  }
-
-  if (!session?.isListening) {
-    setInferenceStatus(
-      "off",
-      "CAPTURE STOPPED · INFERENCE OFF",
-      "No inference is happening",
-      `Start a live ${meeting ? "meeting" : "interview"} or generated replay in the Mac app.`,
       checkCount
     );
     return;
@@ -334,6 +336,12 @@ function renderInferenceStatus() {
       "English translations update during speech or after completed local turns. Replies follow completed turns and include pronunciation and meaning.",
       checkCount
     );
+    return;
+  }
+
+  if (replyTimedOut(assistant)) {
+    setInferenceStatus("delayed", "REPLY TIMED OUT", "No new reply arrived in time",
+      "The transcript is still live. Reply support will try again on the next question.", checkCount);
     return;
   }
 
@@ -1046,6 +1054,7 @@ function createHistoryRound(suggestion, index) {
   preamble.textContent = suggestion.preamble || "";
   preamble.hidden = !suggestion.preamble;
 
+  beats.hidden = !beats.childElementCount;
   round.append(header, preamble, beats);
   const languageAssistance = createLanguageAssistance(suggestion.languageAssistance);
   if (languageAssistance) round.append(languageAssistance);
@@ -1141,7 +1150,7 @@ function renderSuggestionStack(assistant) {
   }
 
   $("#replyLabel").textContent = current.replyNumber ? `REPLY #${current.replyNumber}` : "RESPONSE CUE";
-  highlightReply($("#answerCard"), current.replyNumber);
+  highlightReply($("#replyLabel"), current.replyNumber);
   const recall = current.answerMode === "recall";
   $("#answerCard").classList.toggle("is-recall", recall);
   $("#answerQuestion").textContent = current.question;
@@ -1156,7 +1165,7 @@ function renderSuggestionStack(assistant) {
   const languageAssistance = createLanguageAssistance(current.languageAssistance);
   $("#languageAssistance").replaceChildren(...(languageAssistance ? [languageAssistance] : []));
   $("#languageAssistance").hidden = !languageAssistance;
-  $("#answerBeats").hidden = Boolean(languageAssistance);
+  $("#answerBeats").hidden = Boolean(languageAssistance) || !current.beats?.length;
   // Corrections should replace the old facts in Recall. Keep other topics
   // available below the current cue without interleaving earlier answers.
   const previousVersion = recall ? null : previousVersionFor(suggestions, current);
@@ -1323,47 +1332,96 @@ function originalPassagesForTurn(turn) {
   return turn.text ? [{source: turn.text, translation: "", isComplete: !turn.partial}] : [];
 }
 
-function highlightReply(panel, number) {
-  if (!number || number <= state.latestReplyNumber || panel.hidden) return;
+function highlightReply(badge, number) {
+  if (!number || number <= state.latestReplyNumber || badge.hidden) return;
   state.latestReplyNumber = number;
   state.replyPulse?.cancel();
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const glow = { boxShadow: "inset 0 0 0 3px #6fe69b, inset 0 0 42px #6fe69b35" };
-  const clear = { boxShadow: "inset 0 0 0 0 transparent, inset 0 0 0 transparent" };
-  state.replyPulse = panel.animate([glow, clear, glow, clear], {
-    duration: 1800, easing: "ease-in-out"
+  const bright = { backgroundColor: "#ffe589", color: "#080a09", boxShadow: "0 0 0 4px #ffe58955, 0 0 18px #ffe58999" };
+  const dim = { backgroundColor: "#183225", color: "#f6f4ed", boxShadow: "0 0 0 1px #6fe69b" };
+  state.replyPulse = badge.animate([bright, bright, dim, bright, bright, dim], {
+    duration: 1650, easing: "ease-in-out"
   });
+}
+
+function practiceAvailable(session) {
+  return session?.purpose === "interview" && session.answerMode === "grounded"
+    && session.replySuggestionsEnabled !== false
+    && (!session.languageAssistanceMode || session.languageAssistanceMode === "off");
+}
+
+function replyTimedOut(assistant) {
+  return assistant?.phase === "idle" && assistant.lastEvaluationOutcome === "timedOut";
+}
+
+function replyStatus(assistant, session) {
+  if (!session.assistantAvailable) return "Add your selected assistant provider’s key in the Mac app to enable replies.";
+  if (session.suggestionsPaused) return "Reply support paused";
+  if (assistant?.lastError) return assistant.lastError;
+  if (assistant?.phase === "working") return "Preparing a reply…";
+  if (replyTimedOut(assistant)) return session.isListening
+    ? "Reply timed out. The transcript is still live. Listening for the next question."
+    : "The last reply timed out.";
+  return "Suggestions appear when a reply is useful.";
 }
 
 function renderConversationReplies(panel, assistant, session) {
   const suggestions = answerHistoryFor(assistant).filter((item) => !item.languageAssistance);
-  const key = JSON.stringify([suggestions, assistant?.bridge, assistant?.draft, assistant?.phase,
-    assistant?.lastError, session.suggestionsPaused, session.assistantAvailable]);
+  const practicing = state.tryFirst && practiceAvailable(session);
+  const topic = topicIDFor(suggestions[0]);
+  const concealed = practicing && topic && state.revealedTopic !== topic;
+  const message = replyStatus(assistant, session);
+  const key = JSON.stringify([suggestions, assistant?.bridge, assistant?.draft, message, practicing, concealed]);
   if (panel.dataset.suggestionId === key) return;
   panel.dataset.suggestionId = key;
-  const heading = document.createElement("h2"); heading.textContent = "Reply support";
+  // Keep the number button mounted while streaming and finalization update the text.
+  let heading = panel.querySelector(".reply-heading");
+  if (!heading) {
+    heading = document.createElement("h2");
+    heading.className = "reply-heading";
+    panel.replaceChildren(heading);
+  }
+  while (heading.nextSibling) heading.nextSibling.remove();
   const number = suggestions[0]?.replyNumber;
   if (number) {
-    heading.className = "reply-heading";
-    heading.textContent = "Latest reply ";
-    const jump = document.createElement("button");
+    let jump = heading.querySelector("button");
+    if (!jump) {
+      heading.textContent = "Latest reply ";
+      jump = document.createElement("button");
+      jump.title = "Jump to latest reply";
+      jump.onclick = () => { panel.scrollTop = 0; };
+      heading.append(jump);
+    }
     jump.textContent = `#${number}`;
-    jump.title = "Jump to latest reply";
-    jump.onclick = () => { panel.scrollTop = 0; };
-    heading.append(jump);
-    highlightReply(panel, number);
+    highlightReply(jump, number);
+  } else {
+    heading.textContent = "Reply support";
   }
   const status = document.createElement("p");
-  status.textContent = !session.assistantAvailable ? "Add your selected assistant provider’s key in the Mac app to enable replies."
-    : session.suggestionsPaused ? "Reply support paused"
-    : assistant?.lastError || (assistant?.phase === "working" ? "Preparing a reply…" : "Suggestions appear when a reply is useful.");
-  panel.replaceChildren(heading, status);
+  status.textContent = message;
+  panel.append(status);
+  if (concealed) {
+    if (assistant?.phase !== "working" && !replyTimedOut(assistant) && !assistant?.lastError) {
+      status.textContent = "Try answering in your own words. A suggestion is ready.";
+    }
+    const reveal = document.createElement("button");
+    reveal.className = "reveal-reply";
+    reveal.textContent = "Show suggestion";
+    reveal.onclick = () => {
+      state.revealedTopic = topic;
+      renderLanguageConversation();
+    };
+    panel.append(reveal);
+    panel.scrollTop = 0;
+    return;
+  }
   if (assistant?.bridge) {
     const bridge = document.createElement("p");
     bridge.textContent = `EARLY BRIDGE · VERIFY · ${assistant.bridge.text}`;
     panel.append(bridge);
   }
-  suggestions.forEach((suggestion, index) => {
+  const visibleReplies = practicing ? suggestions.slice(0, 1) : suggestions;
+  visibleReplies.forEach((suggestion, index) => {
     const round = createHistoryRound(suggestion, index);
     const label = index === 0 ? "CURRENT REPLY" : "EARLIER REPLY";
     round.querySelector("small").textContent = suggestion.replyNumber
@@ -1379,23 +1437,39 @@ function renderConversationReplies(panel, assistant, session) {
   });
 }
 
+function captureIndicator(session, mode, connectionKind) {
+  if (mode === "mock") return "Synthetic preview";
+  if (connectionKind !== "connected") return "Reconnecting…";
+  if (session.isPreparingSyntheticInterview) return "Preparing replay";
+  if (!session.isListening) return "Capture stopped";
+  if (session.source === "syntheticInterview") return "Replay running";
+  if (session.status?.startsWith("Microphone unavailable") || session.status === "Recovering microphone…") {
+    return session.status;
+  }
+  return "Capture active";
+}
+
 function renderLanguageConversation() {
   const session = state.snapshot?.session;
   const assistant = state.snapshot?.assistant;
   const enabled = Boolean(session?.languageAssistanceMode && session.languageAssistanceMode !== "off");
-  const visible = Boolean(session) && !(state.replyFocus && !enabled && session.replySuggestionsEnabled !== false);
+  const visible = Boolean(session) && ((state.tryFirst && practiceAvailable(session)) || !(state.replyFocus && !enabled && session.replySuggestionsEnabled !== false));
   $("#meetingControls").hidden = !session;
   $("#languageConversation").hidden = !visible;
   $(".teleprompter").classList.toggle("is-language-mode", visible);
   if (!session) return false;
   $("#translationControl").checked = enabled;
   $("#repliesControl").checked = session.replySuggestionsEnabled ?? session.languageAssistanceMode !== "translation";
-  $("#replyFocusControl").hidden = enabled || !$("#repliesControl").checked;
+  $("#tryFirst").hidden = !practiceAvailable(session);
+  $("#tryFirst").setAttribute("aria-pressed", String(state.tryFirst));
+  $("#tryFirst").textContent = state.tryFirst ? "Try first · On" : "Try first";
+  $("#replyFocusControl").hidden = enabled || !$("#repliesControl").checked || (state.tryFirst && practiceAvailable(session));
   $("#replyFocusControl").textContent = state.replyFocus ? "Show conversation" : "Focus on replies";
   $("#replyFocusControl").setAttribute("aria-pressed", String(state.replyFocus));
   $("#languageConversation").classList.toggle("original-only", !enabled);
-  $("#conversationConnection").textContent = state.mode === "mock" ? "Synthetic preview"
-    : state.connectionKind === "connected" ? "Connected to Mac" : "Reconnecting…";
+  const indicator = captureIndicator(session, state.mode, state.connectionKind);
+  $("#conversationConnection").textContent = session.isListening && session.assistantModel
+    ? `${indicator} · ${session.assistantModel}` : indicator;
   if (!visible) return false;
 
   const replyPanel = $("#languageConversationReply");
@@ -1404,12 +1478,16 @@ function renderLanguageConversation() {
   $(".language-conversation-columns").classList.toggle("translation-only", !showReplies);
 
   const status = $("#languageConversationStatus");
-  status.textContent = enabled && !session.assistantAvailable
+  const startHint = session.purpose === "meeting"
+    ? "Start capture in the Mac app’s Meeting tab."
+    : "Start capture in the Mac app’s Interview tab before beginning the mock interview.";
+  status.textContent = session.isPreparingSyntheticInterview ? "Preparing replay…"
+    : !session.isListening ? startHint
+    : enabled && !session.assistantAvailable
     ? "Speech is still captured. Translation needs your selected assistant provider’s key and cloud access."
     : enabled && assistant?.lastError
       ? `Translation needs attention: ${assistant.lastError}`
       : session.suggestionsPaused ? "Assistance paused · speech and history remain visible"
-      : !session.isListening ? "Capture stopped · conversation history retained"
       : session.liveTranscriptionAvailable === false
         ? "Text follows completed turns · live words need an OpenAI key when capture starts."
         : "Live subtitles follow the latest words · scroll back or pause to read earlier text";
@@ -1534,7 +1612,9 @@ function renderLanguageConversation() {
   }
   if (!turns.size) {
     const empty = document.createElement("p");
-    empty.textContent = "Both sides of the conversation will appear here as speech is transcribed.";
+    empty.textContent = session.isListening || session.isPreparingSyntheticInterview
+      ? "Both sides of the conversation will appear here as speech is transcribed."
+      : "Live Display is a viewer. Opening it does not start audio capture.";
     log.replaceChildren(empty);
   }
   if (follow && addedHistory) log.scrollTop = log.scrollHeight;
@@ -1728,6 +1808,10 @@ function renderAssistant(assistant, paused = state.snapshot?.session?.suggestion
       $("#emptyStateSymbol").textContent = "AI";
       $("#emptyStateTitle").textContent = `Building the generated ${meeting ? "meeting" : "interview"}`;
       $("#emptyStateDetail").textContent = `The first ${meeting ? "meeting" : "interviewer"} question will appear when the five document-grounded exchanges are ready.`;
+    } else if (session?.isListening && replyTimedOut(assistant)) {
+      $("#emptyStateSymbol").textContent = "!";
+      $("#emptyStateTitle").textContent = "Reply timed out";
+      $("#emptyStateDetail").textContent = "Listening for the next question.";
     } else if (!session?.isListening) {
       $("#emptyStateSymbol").textContent = "■";
       $("#emptyStateTitle").textContent = `${meeting ? "Meeting" : "Interview"} capture is stopped`;
@@ -2142,6 +2226,12 @@ function bindControls() {
     event.target.setAttribute("aria-pressed", String(large));
     event.target.textContent = large ? "Standard text" : "Larger text";
     renderLanguageConversation();
+  });
+  $("#tryFirst").addEventListener("click", () => {
+    state.tryFirst = !state.tryFirst;
+    state.revealedTopic = null;
+    state.replyFocus = false;
+    renderAssistant(state.snapshot?.assistant);
   });
   $("#replyFocusControl").addEventListener("click", () => {
     state.replyFocus = !state.replyFocus;

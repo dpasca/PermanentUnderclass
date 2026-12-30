@@ -210,8 +210,14 @@ struct ModelUsageSummary: View {
                 note: controller.languageAssistanceMode.isEnabled ? "Japanese + English" : "your choice"
             )
             row(
-                workflow: "Live assistants · cues",
-                model: controller.liveAssistantModel,
+                workflow: "Interview · \(controller.interviewMode.title)",
+                model: controller.assistantModel(for: .interview),
+                isCloud: true,
+                note: controller.isLiveAssistantAvailable ? controller.liveAssistantProvider.title : "off"
+            )
+            row(
+                workflow: "Meeting · cues",
+                model: controller.assistantModel(for: .meeting),
                 isCloud: true,
                 note: controller.isLiveAssistantAvailable
                     ? controller.liveAssistantProvider.title

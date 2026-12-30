@@ -134,3 +134,14 @@ test("original speech streams and completes independently of translation or repl
   }
   assert.equal(original({text: "", partial: true}).length, 0);
 });
+
+test("a connected display distinguishes stopped capture from live speech and replay", () => {
+  const indicator = runInNewContext(`${app.slice(start, end)}; captureIndicator`);
+  const session = { isListening: false, suggestionsPaused: true };
+  assert.equal(indicator(session, "live", "connected"), "Capture stopped");
+  session.isListening = true;
+  assert.equal(indicator(session, "live", "connected"), "Capture active");
+  assert.equal(indicator(session, "live", "connecting"), "Reconnecting…");
+  session.source = "syntheticInterview";
+  assert.equal(indicator(session, "live", "connected"), "Replay running");
+});

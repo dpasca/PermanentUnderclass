@@ -26,9 +26,10 @@ enum AssistantEvaluationPolicy {
     static func shouldKeepPublishedCue(
         answerMode: AssistantAnswerMode,
         previousIdentity: AssistantEvaluationIdentity?,
-        finalizedIdentity: AssistantEvaluationIdentity
+        finalizedIdentity: AssistantEvaluationIdentity,
+        hadCompactBackup: Bool = false
     ) -> Bool {
-        guard answerMode == .recall else { return true }
+        guard answerMode == .recall || hadCompactBackup else { return true }
         guard let previousIdentity, previousIdentity.turnID == finalizedIdentity.turnID else {
             return false
         }

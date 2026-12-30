@@ -6,6 +6,30 @@ import XCTest
 @testable import PUnderclass
 
 final class CompanionTests: XCTestCase {
+    func testAnswerModeLabelsPreserveSavedSelections() throws {
+        for (key, title) in [("grounded", "Full answer"), ("recall", "Memory cues"),
+                             ("plausibleRehearsal", "Plausible rehearsal")] {
+            let saved = try JSONEncoder().encode(key)
+            let mode = try JSONDecoder().decode(AssistantAnswerMode.self, from: saved)
+            XCTAssertEqual(mode.title, title)
+            XCTAssertEqual(try JSONEncoder().encode(mode), saved)
+        }
+    }
+
+    func testGroundedProjectWalkthroughGuidanceInBothDeliveryModes() {
+        let verified = LiveAssistantClient.behaviorInstructions(
+            for: .interview, answerMode: .grounded
+        )
+        for prompt in [verified, LiveAssistantClient.instantTextBehaviorInstructions] {
+            XCTAssertTrue(prompt.contains("Give each sentence one main thought"))
+            XCTAssertTrue(prompt.contains("what I personally owned"))
+            XCTAssertTrue(prompt.contains("Check each first-person verb against the evidence"))
+            XCTAssertTrue(prompt.contains("Save incident mechanics"))
+        }
+        let meeting = LiveAssistantClient.behaviorInstructions(for: .meeting, answerMode: .grounded)
+        XCTAssertFalse(meeting.contains("For a broad project walkthrough"))
+    }
+
     func testLiveAssistanceCommandSurvivesConcurrentRetryAndKeepsSpeech() async throws {
         let hub = CompanionEventHub(streamID: "controls")
         await hub.updateSession(isListening: true, status: "Listening", purpose: .meeting)
@@ -152,6 +176,19 @@ final class CompanionTests: XCTestCase {
         XCTAssertEqual(first, second)
         XCTAssertEqual(snapshot.watermark, 1)
         XCTAssertTrue(snapshot.session.suggestionsPaused)
+    }
+
+    func testLiveDisplayModelIsClearedWhenCaptureStops() async {
+        let hub = CompanionEventHub(streamID: "model")
+        _ = await hub.updateSession(
+            isListening: true, status: "Listening", purpose: .interview,
+            assistantModel: "gpt-6.3-astra"
+        )
+        let live = await hub.snapshot()
+        XCTAssertEqual(live.session.assistantModel, "gpt-6.3-astra")
+        _ = await hub.updateSession(isListening: false, status: "Stopped")
+        let stopped = await hub.snapshot()
+        XCTAssertNil(stopped.session.assistantModel)
     }
 
     func testSyntheticInterviewPreparationIsPublishedToTheCompanion() async {
@@ -485,6 +522,9 @@ final class CompanionTests: XCTestCase {
         XCTAssertEqual(snapshot.assistant.bridge, bridge)
         XCTAssertEqual(snapshot.assistant.phase, .idle)
         XCTAssertEqual(snapshot.assistant.lastEvaluationOutcome, .timedOut)
+        await hub.clearAssistantPresentation()
+        let cleared = await hub.snapshot()
+        XCTAssertNil(cleared.assistant.lastEvaluationOutcome)
     }
 
     func testNewInterviewerTurnSupersedesStaleBridgeAndWorkingState() async {
@@ -686,6 +726,10 @@ final class CompanionTests: XCTestCase {
             answerMode: .recall,
             previousIdentity: AssistantEvaluationIdentity(turnID: "one", text: "Which design"),
             finalizedIdentity: original
+        ))
+        XCTAssertFalse(AssistantEvaluationPolicy.shouldKeepPublishedCue(
+            answerMode: .grounded, previousIdentity: original, finalizedIdentity: revised,
+            hadCompactBackup: true
         ))
         for mode: AssistantAnswerMode in [.grounded, .plausibleRehearsal] {
             XCTAssertEqual(AssistantEvaluationPolicy.firstPauseMilliseconds(
@@ -1380,8 +1424,8 @@ final class CompanionTests: XCTestCase {
         )
         let beats = try XCTUnwrap(properties["beats"] as? [String: Any])
         XCTAssertNotNil(properties["preamble"])
-        XCTAssertEqual(beats["minItems"] as? Int, 2)
-        XCTAssertEqual(beats["maxItems"] as? Int, 3)
+        XCTAssertEqual(beats["minItems"] as? Int, 0)
+        XCTAssertEqual(beats["maxItems"] as? Int, 0)
         XCTAssertNotNil(properties["usedExtrapolation"])
         XCTAssertNotNil(properties["plausibleAssumptions"])
         XCTAssertNotNil(properties["spokenCueContainsMetaCommentary"])
@@ -1983,35 +2027,26 @@ final class CompanionTests: XCTestCase {
             XCTAssertEqual(error as? LiveAssistantError, .invalidGrounding)
         }
 
-        var tooShortOutput = generalOutput
-        let allBeats = try XCTUnwrap(
-            output["beats"] as? [[String: String]]
-        )
-        tooShortOutput["beats"] = Array(allBeats.prefix(1))
-        let tooShortData = try JSONSerialization.data(
-            withJSONObject: tooShortOutput
-        )
-        let tooShortText = try XCTUnwrap(
-            String(data: tooShortData, encoding: .utf8)
-        )
-        var tooShortResponse = response
-        tooShortResponse["output"] = [[
-            "type": "message",
-            "content": [["type": "output_text", "text": tooShortText]]
-        ]]
-        let invalidData = try JSONSerialization.data(
-            withJSONObject: tooShortResponse
-        )
-        XCTAssertThrowsError(
-            try LiveAssistantClient.parseResponse(
-                invalidData,
-                allowedReferencePaths: [],
-                basedOnSequence: 21,
-                generationMilliseconds: 280
+        var shortOutput = generalOutput
+        shortOutput["preamble"] = "I checked that the caller got the original error."
+        shortOutput["beats"] = []
+        func parseShortAnswer(_ value: [String: Any]) throws -> LiveAssistantGeneration {
+            let content = try JSONSerialization.data(withJSONObject: value)
+            var shortResponse = response
+            shortResponse["output"] = [[
+                "type": "message",
+                "content": [["type": "output_text", "text": String(decoding: content, as: UTF8.self)]]
+            ]]
+            return try LiveAssistantClient.parseResponse(
+                JSONSerialization.data(withJSONObject: shortResponse),
+                allowedReferencePaths: [], basedOnSequence: 21, generationMilliseconds: 280
             )
-        ) { error in
-            XCTAssertEqual(error as? LiveAssistantError, .invalidResponse)
         }
+        let shortAnswer = try XCTUnwrap(parseShortAnswer(shortOutput).suggestion)
+        XCTAssertTrue(shortAnswer.beats.isEmpty)
+        XCTAssertEqual(shortAnswer.preamble, shortOutput["preamble"] as? String)
+        shortOutput["preamble"] = ""
+        XCTAssertThrowsError(try parseShortAnswer(shortOutput))
     }
 
     func testSnapshotAndCommandRoutesUseTheRealProtocolModels() async throws {

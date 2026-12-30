@@ -11,11 +11,17 @@ final class MeetingCaptureSelfTestRunner {
     }
 
     private var capture: ProcessTapCapture?
-    private var packetCount = 0
+    private var microphone: (any LiveMicrophoneCapturing)?
+    private var local = TrackTelemetry()
+    private var remote = TrackTelemetry()
     private var isFinished = false
 
     func start() {
         do {
+            if Self.argumentValue == "--both-tracks" {
+                try startBothTracks()
+                return
+            }
             let processes = try AudioProcessCatalog.load()
             let targetName = Self.argumentValue
             let target = targetName.flatMap { requestedName in
@@ -34,17 +40,56 @@ final class MeetingCaptureSelfTestRunner {
             let capture = ProcessTapCapture()
             self.capture = capture
             try capture.start(processObjectID: target.id) { [weak self] _ in
-                self?.packetCount += 1
+                DispatchQueue.main.async { [weak self] in self?.remote.packets += 1 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 guard let self else { return }
                 self.finish(
-                    success: true,
-                    message: "process_tap=created packets=\(self.packetCount)"
+                    success: self.remote.packets > 0,
+                    message: "process_tap=created packets=\(self.remote.packets)"
                 )
             }
         } catch {
             finish(success: false, message: error.localizedDescription)
+        }
+    }
+
+    // Play speech from a separate process during this check. Discard PCM
+    // after conversion and report only packet counts and signal presence.
+    private func startBothTracks() throws {
+        let output = AudioTrackPipeline(
+            label: "SelfTest.Output", onChunk: { _ in },
+            onTelemetry: { [weak self] in self?.remote = $0 }
+        )
+        let input = AudioTrackPipeline(
+            label: "SelfTest.Input", onChunk: { _ in },
+            onTelemetry: { [weak self] in self?.local = $0 }
+        )
+        let tap = ProcessTapCapture()
+        capture = tap
+        try tap.start(processObjectID: nil, onBuffer: output.submit)
+        let mic: any LiveMicrophoneCapturing = CommandLine.arguments.contains("--fallback")
+            ? CaptureSessionMicrophoneCapture() : MicrophoneCapture()
+        microphone = mic
+        mic.start(
+            onBuffer: input.submit, onFirstBuffer: {},
+            onConfigurationChange: {}, onStall: {}
+        ) { [weak self] result in
+            if case let .failure(error) = result {
+                DispatchQueue.main.async {
+                    self?.finish(success: false, message: error.localizedDescription)
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
+            guard let self else { return }
+            let micSignal = self.local.lastSignalAt != nil
+            let outputSignal = self.remote.lastSignalAt != nil
+            self.finish(
+                success: micSignal && outputSignal,
+                message: "mic_packets=\(self.local.packets) mic_signal=\(micSignal) "
+                    + "output_packets=\(self.remote.packets) output_signal=\(outputSignal)"
+            )
         }
     }
 
@@ -61,6 +106,7 @@ final class MeetingCaptureSelfTestRunner {
     private func finish(success: Bool, message: String) {
         guard !isFinished else { return }
         isFinished = true
+        microphone?.stop()
         capture?.stop()
         capture = nil
         log("RESULT \(success ? "PASS" : "FAIL") \(message)")

@@ -22,6 +22,8 @@ final class BriefingTests: XCTestCase {
         XCTAssertTrue(text.contains("Ask exactly one question per turn"))
         XCTAssertTrue(text.contains("ownership, tradeoffs, evidence and testing"))
         XCTAssertTrue(text.contains("Do not give feedback"))
+        XCTAssertTrue(text.contains("at most two follow-ups"))
+        XCTAssertTrue(text.contains("keep it hypothetical"))
     }
 
     func testMissingContextIsStatedNotInvented() {

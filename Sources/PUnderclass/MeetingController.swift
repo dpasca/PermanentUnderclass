@@ -87,7 +87,7 @@ final class MeetingController: ObservableObject {
     @Published private(set) var syntheticInterviewState =
         SyntheticInterviewState.ready(for: .interview)
 
-    private var microphoneCapture: MicrophoneCapture?
+    private var microphoneCapture: (any LiveMicrophoneCapturing)?
     private var processCapture: ProcessTapCapture?
     private var localPipeline: AudioTrackPipeline?
     private var remotePipeline: AudioTrackPipeline?
@@ -121,7 +121,9 @@ final class MeetingController: ObservableObject {
     private let companionGateway = CompanionGateway()
     private var companionGatewayAttemptID: UUID?
     private let openAILiveAssistantClient = LiveAssistantClient()
-    private let openAIRecallClient = LiveAssistantClient(configuration: .recall)
+    @Published private var interviewModels = Dictionary(uniqueKeysWithValues:
+        AssistantAnswerMode.allCases.map { ($0, InterviewAnswerModel.stored(for: $0)) }
+    )
     private let geminiLiveAssistantClient = LiveAssistantClient.gemini()
     private let earlyInterviewBridgeClient = EarlyInterviewBridgeClient()
     private let syntheticInterviewGeneratorClient =
@@ -131,6 +133,8 @@ final class MeetingController: ObservableObject {
     private let interviewContextSuggestionClient =
         InterviewContextSuggestionClient()
     private var companionUpdateTail: Task<Void, Never>?
+    private var compactBackupTurnID: String?
+    private var pendingPauseBackup: DispatchWorkItem?
     private var assistantGenerationTasks: [UUID: Task<Void, Never>] = [:]
     private var languageTranslationQueue = LiveLanguageTranslationQueue()
     private var languageTranslationPump: Task<Void, Never>?
@@ -831,6 +835,9 @@ final class MeetingController: ObservableObject {
 
     func stopCapture() {
         guard activeSessionID != nil else { return }
+        Self.audioCaptureLogger.notice(
+            "capture_stopped mic_packets=\(self.localTrack.telemetry.packets, privacy: .public) remote_packets=\(self.remoteTrack.telemetry.packets, privacy: .public)"
+        )
         isListening = false
         finishActiveInterviewArchive()
         statusMessage = "Finalizing transcript…"
@@ -1037,7 +1044,7 @@ final class MeetingController: ObservableObject {
             provider.rawValue,
             forKey: Self.liveAssistantProviderDefaultsKey
         )
-        statusMessage = "Live suggestions will use \(liveAssistantModel)"
+        statusMessage = "Suggestion provider changed to \(provider.title)"
         publishCompanionSession()
     }
 
@@ -1054,8 +1061,29 @@ final class MeetingController: ObservableObject {
         return hasLiveAssistantAPIKey ? .available : .needsAPIKey
     }
 
-    var liveAssistantModel: String {
-        selectedLiveAssistantClient.configuredModel
+    var interviewMode: AssistantAnswerMode {
+        if (isListening && capturePurpose == .interview)
+            || (syntheticInterviewState.isActive && syntheticInterviewState.purpose == .interview) {
+            return activeAssistantAnswerMode
+        }
+        return languageAssistanceMode.isEnabled ? .grounded : assistantAnswerMode
+    }
+
+    var interviewModel: InterviewAnswerModel {
+        interviewModels[interviewMode] ?? .stored(for: interviewMode)
+    }
+
+    func setInterviewModel(_ model: InterviewAnswerModel) {
+        guard !isListening, !syntheticInterviewState.isActive else { return }
+        interviewModels[interviewMode] = model
+        UserDefaults.standard.set(
+            model.rawValue, forKey: InterviewAnswerModel.preferenceKey(for: interviewMode)
+        )
+    }
+
+    func assistantModel(for purpose: CapturePurpose) -> String {
+        if liveAssistantProvider == .gemini { return liveAssistantProvider.model }
+        return purpose == .interview ? interviewModel.configuration.model : LiveAssistantConfiguration.production.model
     }
 
     var liveAssistantAPIKeyName: String {
@@ -1083,10 +1111,14 @@ final class MeetingController: ObservableObject {
         return draft.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var selectedLiveAssistantClient: LiveAssistantClient {
+    private func assistantClient(for purpose: CapturePurpose, mode: AssistantAnswerMode) -> LiveAssistantClient {
         switch liveAssistantProvider {
         case .openAI:
-            activeAssistantAnswerMode == .recall ? openAIRecallClient : openAILiveAssistantClient
+            if purpose == .interview, let model = interviewModels[mode] {
+                LiveAssistantClient(configuration: model.configuration)
+            } else {
+                openAILiveAssistantClient
+            }
         case .gemini:
             geminiLiveAssistantClient
         }
@@ -3072,6 +3104,10 @@ final class MeetingController: ObservableObject {
                     purpose: purpose,
                     observedAt: speechEndedAt
                 )
+                if purpose == .interview && self.activeAssistantAnswerMode == .grounded
+                    && self.activeAssistantDeliveryMode == .verified && !self.languageAssistanceMode.isEnabled {
+                    self.schedulePauseBackup(itemID: itemID, sessionID: sessionID, observedAt: speechEndedAt)
+                }
             },
             onUsage: { [weak self] usage in
                 guard let self, self.activeSessionID == sessionID else { return }
@@ -3661,6 +3697,7 @@ final class MeetingController: ObservableObject {
             || isLiveAssistantAvailable
         let languageMode = languageAssistanceMode
         let replies = replySuggestionsEnabled
+        let model = listening && assistantAvailable ? assistantModel(for: purpose ?? .meeting) : nil
         let liveTranscriptionAvailable = isSyntheticSession || activeCaptureUsesHostedTranscription
         enqueueCompanionUpdate { hub in
             await hub.updateSession(
@@ -3674,6 +3711,7 @@ final class MeetingController: ObservableObject {
                 earlyBridgeEnabled: earlyBridgeEnabled,
                 deliveryMode: deliveryMode,
                 assistantAvailable: assistantAvailable,
+                assistantModel: model,
                 languageAssistanceMode: languageMode,
                 liveTranscriptionAvailable: liveTranscriptionAvailable,
                 replySuggestionsEnabled: replies
@@ -4080,6 +4118,35 @@ final class MeetingController: ObservableObject {
         activeAssistantBridge = nil
     }
 
+    // Re-read the partial while the interviewer turn is still open. Waiting
+    // for ASR finalization can leave less time than a single model request.
+    private func schedulePauseBackup(itemID: String, sessionID: UUID, observedAt: Date) {
+        pendingPauseBackup?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isListening, self.activeSessionID == sessionID,
+                  self.remoteTrack.lastItemID == itemID, !self.languageAssistanceMode.isEnabled,
+                  self.activeAssistantAnswerMode == .grounded,
+                  self.activeAssistantDeliveryMode == .verified else { return }
+            let turnID = "\(SpeakerTag.other.rawValue)-\(itemID)"
+            guard self.compactBackupTurnID != turnID else { return }
+            if self.assistantGenerationTurnID == turnID {
+                guard !self.assistantGenerationArbitration.hasPublishedSuggestion,
+                      self.assistantGenerationPrimaryTrigger != .finalizedTurn else { return }
+            }
+            self.scheduleLiveAssistant(
+                trigger: .partialTranscript, turnID: turnID,
+                sourceText: self.remoteTrack.partialTranscript,
+                speaker: .other, purpose: .interview, observedAt: observedAt,
+                isPauseBackup: true
+            )
+        }
+        pendingPauseBackup = work
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + .milliseconds(AssistantGenerationHedgePolicy.backupDelayMilliseconds),
+            execute: work
+        )
+    }
+
     private func scheduleLiveAssistant(
         trigger: CompanionAssistantTrigger,
         turnID: String,
@@ -4088,7 +4155,8 @@ final class MeetingController: ObservableObject {
         purpose: CapturePurpose,
         observedAt: Date = Date(),
         webSearchMode: LiveAssistantWebSearchMode? = nil,
-        fromLanguageQueue: Bool = false
+        fromLanguageQueue: Bool = false,
+        isPauseBackup: Bool = false
     ) {
         guard languageAssistanceMode.isEnabled || replySuggestionsEnabled else { return }
         guard AssistantEvaluationPolicy.shouldEvaluate(
@@ -4123,7 +4191,7 @@ final class MeetingController: ObservableObject {
         let deliveryMode = purpose == .interview
             ? activeAssistantDeliveryMode
             : .verified
-        let client = selectedLiveAssistantClient
+        let client = assistantClient(for: purpose, mode: answerMode)
         let resolvedWebSearchMode = webSearchMode
             ?? LiveAssistantWebSearchMode.defaultMode(for: purpose)
         let resolvedDeliveryMode = LiveAssistantClient.resolvedDeliveryMode(
@@ -4143,7 +4211,8 @@ final class MeetingController: ObservableObject {
             AssistantEvaluationPolicy.shouldKeepPublishedCue(
                 answerMode: answerMode,
                 previousIdentity: assistantGenerationIdentity,
-                finalizedIdentity: identity
+                finalizedIdentity: identity,
+                hadCompactBackup: compactBackupTurnID == turnID
             )
         {
             Self.liveAssistantLogger.debug(
@@ -4152,7 +4221,21 @@ final class MeetingController: ObservableObject {
             return
         }
 
-        let startsFinalizedTurnHedge = AssistantGenerationHedgePolicy
+        let needsBackup = compactBackupTurnID != turnID
+            && !languageAssistance.isEnabled && !syntheticInterviewState.isActive
+            && resolvedWebSearchMode == .disabled
+            && AssistantGenerationHedgePolicy.needsCompactBackup(
+                purpose: purpose, trigger: trigger, mode: answerMode, delivery: resolvedDeliveryMode,
+                remainingMilliseconds: LiveAssistantUsefulnessPolicy.remainingInterviewLatencyMilliseconds(
+                    observedAt: observedAt, now: Date()
+                )
+            )
+        // An identical in-flight partial can serve as the primary. A changed
+        // question must retire the stale partial before racing the final text.
+        let reusePartial = (isPauseBackup || needsBackup) && assistantGenerationIdentity == identity
+            && assistantGenerationPrimaryTrigger == .partialTranscript
+            && assistantGenerationArbitration.hasActivePrimary
+        let startsFinalizedTurnHedge = reusePartial || AssistantGenerationHedgePolicy
             .shouldStartFinalizedTurnHedge(
                 trigger: trigger,
                 resolvedDeliveryMode: resolvedDeliveryMode,
@@ -4165,7 +4248,7 @@ final class MeetingController: ObservableObject {
             && !assistantGenerationArbitration.hasActiveRequest
             && !assistantGenerationArbitration.hasPublishedSuggestion
         if
-            !startsFinalizedTurnHedge,
+            !startsFinalizedTurnHedge, !isPauseBackup,
             assistantGenerationIdentity == identity,
             !AssistantEvaluationPolicy.shouldReevaluateFinalizedLanguageTurn(
                 mode: languageAssistance,
@@ -4245,7 +4328,7 @@ final class MeetingController: ObservableObject {
             "assistant_check_scheduled trigger=\(trigger.rawValue, privacy: .public) trigger_speaker=\(speaker.rawValue, privacy: .public) answer_mode=\(answerMode.rawValue, privacy: .public) speech_pause_ms=\(speechPauseMilliseconds, privacy: .public) schedule_delay_ms=\(delayMilliseconds, privacy: .public) hedge=\(startsFinalizedTurnHedge, privacy: .public)"
         )
 
-        let generationTask = Task {
+        @Sendable func runGeneration(requestID: UUID, compact: Bool) async {
             defer {
                 DispatchQueue.main.async {
                     controller.value?.assistantGenerationRequestEnded(
@@ -4342,8 +4425,9 @@ final class MeetingController: ObservableObject {
                     to: evaluationStartedAt
                 )
                 Self.liveAssistantLogger.notice(
-                    "assistant_inference_started sequence=\(basedOnSequence, privacy: .public) trigger=\(trigger.rawValue, privacy: .public) trigger_to_start_ms=\(triggerToStartMilliseconds, privacy: .public)"
+                    "assistant_inference_started compact=\(compact, privacy: .public) sequence=\(basedOnSequence, privacy: .public) trigger=\(trigger.rawValue, privacy: .public) trigger_to_start_ms=\(triggerToStartMilliseconds, privacy: .public)"
                 )
+                try Task.checkCancellation()
                 await hub.assistantWorking(
                     basedOnSequence: basedOnSequence,
                     trigger: trigger,
@@ -4357,13 +4441,17 @@ final class MeetingController: ObservableObject {
                 let translationProgress = languageAssistance.isEnabled
                     ? LiveLanguageTranslationProgress(source: normalizedText, previous: previousTranslation)
                     : nil
+                try Task.checkCancellation()
+                let replyContext = compact
+                    ? AssistantGenerationHedgePolicy.compactContext(sessionContext)
+                    : sessionContext
                 let generation = try await client.generate(
                     apiKey: apiKey,
                     references: references,
                     recentTranscript: recentTranscript,
                     currentPartial: partialTranscript,
                     otherSpeakerText: translationProgress?.target ?? normalizedText,
-                    sessionContext: sessionContext,
+                    sessionContext: replyContext,
                     purpose: purpose,
                     basedOnSequence: basedOnSequence,
                     trigger: trigger,
@@ -4440,7 +4528,7 @@ final class MeetingController: ObservableObject {
                 let grounding = generation.suggestion?.grounding.rawValue
                     ?? "none"
                 Self.liveAssistantLogger.notice(
-                    "assistant_inference_completed sequence=\(basedOnSequence, privacy: .public) trigger=\(trigger.rawValue, privacy: .public) outcome=\(generation.outcome.rawValue, privacy: .public) grounding=\(grounding, privacy: .public) answer_mode=\(answerMode.rawValue, privacy: .public) delivery_mode=\(generation.deliveryMode.rawValue, privacy: .public) provider=\(assistantProvider.rawValue, privacy: .public) model=\(client.configuredModel, privacy: .public) reasoning_effort=\(client.configuredReasoningEffort.rawValue, privacy: .public) model_calls=\(generation.usage.requestCount, privacy: .public) repair_attempts=\(generation.usage.groundingRepairAttempts, privacy: .public) repair_ms=\(generation.usage.groundingRepairMilliseconds, privacy: .public) response_headers_ms=\(generation.latencyMilestones.responseHeadersMilliseconds ?? -1, privacy: .public) first_event_ms=\(generation.latencyMilestones.firstEventMilliseconds ?? -1, privacy: .public) first_text_ms=\(generation.latencyMilestones.firstTextDeltaMilliseconds ?? -1, privacy: .public) first_renderable_ms=\(generation.latencyMilestones.firstRenderableTextMilliseconds ?? -1, privacy: .public) validated_cue_ms=\(generation.latencyMilestones.validatedCueMilliseconds, privacy: .public) generation_ms=\(generation.generationMilliseconds, privacy: .public) total_ms=\(totalLatencyMilliseconds, privacy: .public)"
+                    "assistant_inference_completed compact=\(compact, privacy: .public) sequence=\(basedOnSequence, privacy: .public) trigger=\(trigger.rawValue, privacy: .public) outcome=\(generation.outcome.rawValue, privacy: .public) grounding=\(grounding, privacy: .public) answer_mode=\(answerMode.rawValue, privacy: .public) delivery_mode=\(generation.deliveryMode.rawValue, privacy: .public) provider=\(assistantProvider.rawValue, privacy: .public) model=\(client.configuredModel, privacy: .public) reasoning_effort=\(client.configuredReasoningEffort.rawValue, privacy: .public) model_calls=\(generation.usage.requestCount, privacy: .public) repair_attempts=\(generation.usage.groundingRepairAttempts, privacy: .public) repair_ms=\(generation.usage.groundingRepairMilliseconds, privacy: .public) response_headers_ms=\(generation.latencyMilestones.responseHeadersMilliseconds ?? -1, privacy: .public) first_event_ms=\(generation.latencyMilestones.firstEventMilliseconds ?? -1, privacy: .public) first_text_ms=\(generation.latencyMilestones.firstTextDeltaMilliseconds ?? -1, privacy: .public) first_renderable_ms=\(generation.latencyMilestones.firstRenderableTextMilliseconds ?? -1, privacy: .public) validated_cue_ms=\(generation.latencyMilestones.validatedCueMilliseconds, privacy: .public) generation_ms=\(generation.generationMilliseconds, privacy: .public) total_ms=\(totalLatencyMilliseconds, privacy: .public)"
                 )
                 guard !Task.isCancelled else { return }
                 let isCurrentRevision = await MainActor.run {
@@ -4611,7 +4699,20 @@ final class MeetingController: ObservableObject {
                 )
             }
         }
-        assistantGenerationTasks[requestID] = generationTask
+        if isPauseBackup || needsBackup {
+            compactBackupTurnID = turnID
+        }
+        assistantGenerationTasks[requestID] = Task {
+            await runGeneration(requestID: requestID, compact: isPauseBackup || reusePartial)
+        }
+        if needsBackup && !reusePartial {
+            let backupID = UUID()
+            if assistantGenerationArbitration.startHedge(backupID) {
+                assistantGenerationTasks[backupID] = Task {
+                    await runGeneration(requestID: backupID, compact: true)
+                }
+            }
+        }
     }
 
     private func assistantReferenceStateRevision(
@@ -4783,6 +4884,9 @@ final class MeetingController: ObservableObject {
     }
 
     private func cancelAssistantGenerations() {
+        pendingPauseBackup?.cancel()
+        pendingPauseBackup = nil
+        compactBackupTurnID = nil
         languageTranslationPump?.cancel()
         languageTranslationPump = nil
         languageTranslationPumpID = nil
@@ -5155,7 +5259,10 @@ final class MeetingController: ObservableObject {
         microphoneSignalStartedAt = Date()
         microphoneLastSignalAt = nil
         clearMicrophoneSignalError()
-        let capture = MicrophoneCapture()
+        // Recover through the same input path used by Quick Dictation.
+        let capture: any LiveMicrophoneCapturing = microphoneRecoveryAttempts > 0
+            ? CaptureSessionMicrophoneCapture()
+            : MicrophoneCapture()
         microphoneCapture = capture
         capture.start(
             onBuffer: { buffer in
@@ -5241,15 +5348,17 @@ final class MeetingController: ObservableObject {
                         if self.microphoneCapture === capture {
                             self.microphoneCapture = nil
                         }
-                        if isSwitch {
-                            self.recoverMicrophoneAfterFailure(
-                                sessionID: sessionID,
-                                detail: error.localizedDescription
-                            )
-                        } else {
-                            self.stopCapture()
-                            self.present(error)
+                        guard self.selectedInputDeviceID != nil,
+                              self.dictationPermissions.canUseMicrophone else {
+                            self.errorMessage = error.localizedDescription
+                            self.statusMessage = "Microphone unavailable — remote audio is still running"
+                            self.publishCompanionSession()
+                            return
                         }
+                        self.recoverMicrophoneAfterFailure(
+                            sessionID: sessionID,
+                            detail: error.localizedDescription
+                        )
                     }
                 }
             }

@@ -256,7 +256,7 @@ and then replaces it with `assistant.suggestion`. The bridge and full request
 run independently: bridge text is never inserted into the full prompt, so its
 early interpretation cannot steer or constrain the substantive cue.
 
-Grounded Interview mode also offers an independent **Instant Text** experiment.
+Full answer mode also offers an independent **Instant Text** experiment.
 It applies only to OpenAI, finalized interviewer turns, and disabled web search.
 The ordinary 800 ms partial check remains verified. If it has not produced a
 cue when the turn finalizes, the host keeps it alive and starts Instant Text as
@@ -279,27 +279,13 @@ grounding claim because those fields were intentionally not requested. Partial
 turns, Plausible Rehearsal, Meeting Assistant, Gemini, and any web-search request
 fall back automatically to the verified structured path.
 
-The host chooses the facts and concise first-person wording. For Answer Mirror,
-the teleprompter shows the spoken preamble first; labels remain internal
-structure for the supporting cues. Meeting Assistant suggestions omit the
-preamble field and retain their direct three-to-five-beat shape.
-Answer Mirror uses ordinary vocabulary, short clauses, and contractions while
-keeping exact technical nouns when they carry the substance. The prompt rejects
-report-like signposting and abstract noun stacks, but it does not add fake
-hesitation or filler to simulate speech. Recent candidate turns provide a style
-sample for sentence length and formality, with fillers, mistakes, and abandoned
-phrases explicitly excluded. Candidate wording is used only for broad sentence
-length and formality after the answer substance is chosen; generic framing,
-slogans, self-description, and recently mentioned topics are not copied merely
-because they appeared in the candidate's last turn. For substance, the prompt
-orders evidence as: current interviewer request, concrete candidate speech,
-reference evidence, an applicable cached rehearsal story, and only then generic
-candidate style. A concrete correction, denial, project, mechanism, check,
-constraint, or result in candidate speech therefore wins field by field.
-For an unsupported past-incident request in Grounded mode, the spoken cue uses
-a worked `If` scenario rather than claiming that the event happened. It names a
-specific symptom, competing causes, controlled check, resulting change, and
-verification. The structured model output also reports whether the spoken cue
+Full answer interviews put one spoken paragraph in `preamble` and require
+an empty `beats` array in new requests. The parser also accepts previous
+multi-point answers. Memory cues, Plausible Rehearsal and Meeting Assistant keep
+their own formats. Full answer replies use the candidate's stated experience
+and documented facts. Missing experience can be acknowledged directly.
+Hypothetical follow-ups should stay hypothetical and use plain language.
+The structured model output also reports whether the spoken cue
 contains answer-mode or grounding commentary. A positive report is rejected as
 invalid grounding and enters the existing one-retry correction path instead of
 being shown to the candidate.
@@ -381,8 +367,12 @@ full suggestion retires it.
 Interview cues have a six-second usefulness deadline measured from the end of
 the interviewer's speech, including host delay, the first request, and any
 grounding repair. The first request and repair share one absolute deadline. A
-late result is recorded as `timedOut` and is not published or shown as an error;
-an already visible early bridge remains in place. Meeting Assistant keeps its
+late result is recorded as `timedOut` and Live Display shows a timeout notice.
+An already visible early bridge remains in place. For live Full answer verified
+answers without web search or translation, PU can start one compact backup
+900 ms after the partial check if no answer has won. If no backup ran and
+finalization leaves at most three seconds, the final request can race a compact
+request on the same model. Both share the absolute deadline and reference prefix. Only the first validated cue is published. Meeting Assistant keeps its
 existing request timeout because its interaction cadence is different.
 
 A bridge may only ask for a brief moment to think, lightly adapting to whether
@@ -648,8 +638,9 @@ behavior's model makes that structured decision.
 
 ### Measured model selection
 
-The user can select either Priority `gpt-5.6-luna` at
-`reasoning.effort: none` through OpenAI's Responses API or
+OpenAI interview answers use a per-mode choice of Priority `gpt-5.6-luna`,
+`gpt-6.2-sol` or `gpt-6.3-astra` with low reasoning through the Responses API.
+Meeting answers use Luna. The alternative provider uses
 `gemini-3.7-flash` at `thinking_level: medium` through Google's Interactions
 API. Both adapters feed the same structured schema,
 grounding validator, retry policy, and display model. OpenAI remains the stored
@@ -737,7 +728,7 @@ The initial meter covers:
 - `gpt-transcribe` for the optional final pass and cloud Quick Dictation;
 - Local Parakeet as `$0.00 API`;
 - `gpt-5.6-luna` scenario generation, experimental Priority early-bridge calls,
-  and selected-provider full-assistant calls (`gpt-5.6-luna` or
+  and selected-provider full-assistant calls (`gpt-5.6-luna`, `gpt-6.2-sol`, `gpt-6.3-astra` or
   `gemini-3.7-flash`), from each model response's own token usage (tracked
   separately until a dollar rate is configured).
 

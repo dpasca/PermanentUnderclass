@@ -167,6 +167,18 @@ button:focus-visible {
 .meeting-controls label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .meeting-controls input { width: 18px; height: 18px; accent-color: var(--green); }
 .meeting-controls button { background: #17251d; border: 1px solid #355b43; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+#tryFirst[aria-pressed="true"], .reveal-reply {
+  background: var(--green);
+  color: var(--background);
+  font-weight: 650;
+}
+.reveal-reply {
+  border: 0;
+  padding: 10px 16px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+#replyLabel { display: inline-block; border-radius: 6px; padding: 3px 6px; }
 .meeting-controls span { font-size: 14px; color: var(--muted); }
 .is-language-mode .meeting-controls { margin-bottom: 0; }
 

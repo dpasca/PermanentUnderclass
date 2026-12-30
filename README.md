@@ -134,7 +134,7 @@ capture or Quick Dictation.
 | 🎙️ **Quick Dictation** | 🟢 `LOCAL DEFAULT`<br>Local-model audio processing, saved final-text history, and temporary recoverable audio | 🟡 `OPTIONAL CLOUD`<br>Audio only when OpenAI GPT-Transcribe is selected |
 | 👥 **Meeting and interview** | 🟢 `LOCAL CAPTURE`<br>Separate microphone/system tracks, on-device turn detection, Whisper or Parakeet transcription after each completed turn, and local JSON archives for interviews | 🟡 `OPTIONAL CLOUD`<br>Word-by-word partial text when an OpenAI key is configured |
 | ✨ **Final transcript pass** | 🟢 `ON-DEVICE OPTION`<br>Whisper or Parakeet | 🟡 `OPTIONAL CLOUD`<br>Audio only when the OpenAI finalizer is selected |
-| 📚 **Meeting Assistant and Answer Mirror** | 🟢 `LOCAL RETRIEVAL`<br>Reference indexing and the embedded browser gateway | 🟡 `ON-DEMAND CLOUD`<br>OpenAI `gpt-5.6-luna` or Google `gemini-3.7-flash` generates cues from relevant reference text and transcript context; presentation-ready session state can also be viewed over a trusted LAN |
+| 📚 **Meeting Assistant and Answer Mirror** | 🟢 `LOCAL RETRIEVAL`<br>Reference indexing and the embedded browser gateway | 🟡 `ON-DEMAND CLOUD`<br>OpenAI (Luna, Sol or Astra for interviews, Luna for meetings) or Google `gemini-3.7-flash` generates cues from relevant reference text and transcript context; presentation-ready session state can also be viewed over a trusted LAN |
 
 > 🔒 `PRIVACY LOCK` **Never contact cloud services** disables every hosted path while
 > keeping local Quick Dictation and local meeting/interview transcripts available.
