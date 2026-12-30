@@ -144,10 +144,26 @@ final class AppModel: ObservableObject {
     // MARK: - Credentials
 
     func refreshKeyStatus() {
-        hasAPIKey = credentials.loadOpenAIKey() != nil
+        _ = selectedKey()
+    }
+
+    @Published private(set) var keyError: String?
+
+    private func selectedKey() -> String? {
+        do {
+            let key = try settings.openAIKey(local: credentials)
+            hasAPIKey = key != nil
+            keyError = nil
+            return key
+        } catch {
+            hasAPIKey = false
+            keyError = "Cannot read the selected key. Check Keychain access and retry. \(error.localizedDescription)"
+            return nil
+        }
     }
 
     func saveAPIKey(_ key: String) {
+        guard !settings.usePermanentUnderclassKey else { return }
         do {
             try credentials.saveOpenAIKey(key)
             setupError = nil
@@ -158,7 +174,13 @@ final class AppModel: ObservableObject {
     }
 
     func removeAPIKey() {
-        try? credentials.deleteOpenAIKey()
+        guard !settings.usePermanentUnderclassKey else { return }
+        do {
+            try credentials.deleteOpenAIKey()
+            setupError = nil
+        } catch {
+            setupError = error.localizedDescription
+        }
         refreshKeyStatus()
     }
 
@@ -193,8 +215,8 @@ final class AppModel: ObservableObject {
             setupError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             return
         }
-        guard let key = credentials.loadOpenAIKey() else {
-            setupError = "Add an OpenAI API key first."
+        guard let key = selectedKey() else {
+            setupError = nil
             return
         }
         setupError = nil

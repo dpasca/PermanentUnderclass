@@ -187,8 +187,7 @@ final class UtilityTests: XCTestCase {
     }
 }
 
-/// Static isolation checks: the package must not share code, storage, IPC or
-/// runtime data with PermanentUnderclass.
+/// The only optional shared input is one read-only OpenAI credential.
 final class IsolationTests: XCTestCase {
     private func sources() throws -> [(String, String)] {
         let root = Fixtures.packageRoot.appendingPathComponent("Sources")
@@ -238,7 +237,12 @@ final class IsolationTests: XCTestCase {
                 XCTAssertFalse(text.contains(token), "\(name) contains \(token)")
             }
             if name != "InterviewerBriefing.swift" {
-                XCTAssertFalse(text.contains("com.newtypekk.punderclass"), name)
+                if name == "Storage.swift" {
+                    XCTAssertEqual(text.components(separatedBy: "com.newtypekk.punderclass").count, 2)
+                    XCTAssertTrue(text.contains(#"return try read("com.newtypekk.punderclass")"#))
+                } else {
+                    XCTAssertFalse(text.contains("com.newtypekk.punderclass"), name)
+                }
                 XCTAssertFalse(text.contains("Application Support/PermanentUnderclass"), name)
             }
         }

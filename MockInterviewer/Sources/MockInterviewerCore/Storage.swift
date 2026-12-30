@@ -14,6 +14,7 @@ public enum AppNamespace {
 /// each practice needs an explicit selection.
 public struct InterviewSettings: Equatable, Sendable {
     public var selectedProfileFileName: String
+    public var usePermanentUnderclassKey = false
     public var durationMinutes: Int
     public var turnMode: TurnMode
     public var voice: String
@@ -54,6 +55,7 @@ public final class SettingsStore {
     private let defaults: SettingsBackingStore
     private enum Key {
         static let profile = "selectedProfileFileName"
+        static let sharedKey = "usePermanentUnderclassKey"
         static let duration = "durationMinutes"
         static let turnMode = "turnMode"
         static let voice = "voice"
@@ -84,6 +86,7 @@ public final class SettingsStore {
         if let value = string(Key.profile), !value.isEmpty {
             settings.selectedProfileFileName = value
         }
+        settings.usePermanentUnderclassKey = defaults.object(forKey: Key.sharedKey) as? Bool ?? false
         if let minutes = integer(Key.duration) {
             settings.durationMinutes = min(
                 InterviewerBriefing.maximumMinutes,
@@ -114,6 +117,7 @@ public final class SettingsStore {
 
     public func save(_ settings: InterviewSettings) {
         defaults.set(settings.selectedProfileFileName, forKey: Key.profile)
+        defaults.set(settings.usePermanentUnderclassKey, forKey: Key.sharedKey)
         defaults.set(settings.durationMinutes, forKey: Key.duration)
         defaults.set(settings.turnMode.rawValue, forKey: Key.turnMode)
         defaults.set(settings.voice, forKey: Key.voice)
@@ -298,7 +302,7 @@ public final class ProfileStore {
 
 /// API key storage in Mock Interviewer's own Keychain service.
 public protocol CredentialStore {
-    func loadOpenAIKey() -> String?
+    func loadOpenAIKey() throws -> String?
     func saveOpenAIKey(_ key: String) throws
     func deleteOpenAIKey() throws
 }
@@ -311,7 +315,12 @@ public struct KeychainCredentialStore: CredentialStore {
         self.service = service
     }
 
-    public func loadOpenAIKey() -> String? {
+    public func loadOpenAIKey() throws -> String? {
+        try Self.readOpenAIKey(service: service)
+    }
+
+    // Only the read path can select the other app's saved OpenAI item.
+    static func readOpenAIKey(service: String) throws -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -320,11 +329,13 @@ public struct KeychainCredentialStore: CredentialStore {
             kSecReturnData as String: true
         ]
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data,
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw KeychainError.status(status) }
+        guard let data = result as? Data,
               let key = String(data: data, encoding: .utf8),
-              !key.isEmpty
-        else { return nil }
+              !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { throw KeychainError.emptyKey }
         return key
     }
 
@@ -371,5 +382,19 @@ public struct KeychainCredentialStore: CredentialStore {
             case .status(let status): "Keychain error \(status)."
             }
         }
+    }
+}
+
+extension InterviewSettings {
+    // Resolve again at Start so a key replaced since setup takes effect.
+    public func openAIKey(
+        local: CredentialStore,
+        readShared: ((String) throws -> String?)? = nil
+    ) throws -> String? {
+        if usePermanentUnderclassKey {
+            let read = readShared ?? KeychainCredentialStore.readOpenAIKey(service:)
+            return try read("com.newtypekk.punderclass")
+        }
+        return try local.loadOpenAIKey()
     }
 }

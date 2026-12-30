@@ -40,15 +40,33 @@ struct SetupView: View {
                                 Text(kind.displayName).tag(kind).disabled(!kind.isAvailable)
                             }
                         }
+                        Toggle("Use PermanentUnderclass’s OpenAI key", isOn: Binding(
+                            get: { model.settings.usePermanentUnderclassKey },
+                            set: { enabled in
+                                acknowledged = nil
+                                model.setupError = nil
+                                model.settings.usePermanentUnderclassKey = enabled
+                                model.refreshKeyStatus()
+                            }
+                        ))
+                        Text("Reads the saved OpenAI key only. Usage is billed to that key. Your separate key stays saved.")
+                            .font(.caption).foregroundStyle(.secondary)
                         HStack {
-                            Label(
-                                model.hasAPIKey ? "OpenAI key saved in Mock Interviewer's Keychain item" : "No OpenAI key",
-                                systemImage: model.hasAPIKey ? "key.fill" : "key"
-                            )
+                            if let error = model.keyError {
+                                Text(error).foregroundStyle(.red)
+                            } else if model.settings.usePermanentUnderclassKey {
+                                Text(model.hasAPIKey ? "Using PermanentUnderclass’s saved key" :
+                                    "Save an OpenAI key in PermanentUnderclass → Settings → API Keys, then retry.")
+                            } else {
+                                Text(model.hasAPIKey ? "Using Mock Interviewer’s saved key" : "No OpenAI key")
+                            }
                             Spacer()
-                            Button(model.hasAPIKey ? "Replace…" : "Add key…") { showingKeySheet = true }
-                            if model.hasAPIKey {
-                                Button("Remove", role: .destructive) { model.removeAPIKey() }
+                            Button("Retry") { model.refreshKeyStatus() }
+                            if !model.settings.usePermanentUnderclassKey {
+                                Button(model.hasAPIKey ? "Replace…" : "Add key…") { showingKeySheet = true }
+                                if model.hasAPIKey {
+                                    Button("Remove", role: .destructive) { model.removeAPIKey() }
+                                }
                             }
                         }
                     }

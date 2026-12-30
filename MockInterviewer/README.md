@@ -12,7 +12,7 @@ It is deliberately independent of PermanentUnderclass (PU):
 - Its own bundle identifier `com.newtypekk.mockinterviewer`, defaults domain,
   Keychain service, and support folder
   `~/Library/Application Support/MockInterviewer/`.
-- **No shared runtime channel** with PU: no IPC, no local server, no shared
+- **No shared session channel** with PU: no IPC, no local server, no shared
   files, no pasteboard, and no text, events or state passed between them. The
   interviewer's voice is ordinary speaker output. If you run PU at the same
   time, PU must capture and recognize that audio on its own, as it would for
@@ -43,9 +43,15 @@ macOS attributes the microphone permission to your terminal.
 
 ## Setup
 
-1. **Add key…**: an OpenAI API key, stored only in the Keychain item
-   `com.newtypekk.mockinterviewer` / `openai-api-key`. It is never displayed,
-   logged, or written to a file. Error messages pass through a redactor.
+1. **OpenAI key**. Use **Add key…** for a separate Mock Interviewer key (the default).
+   Or turn on **Use PermanentUnderclass’s OpenAI key** to read its saved
+   OpenAI Keychain item. macOS may ask for access. Usage is billed to the
+   selected key. Save or rotate that key in PermanentUnderclass under
+   Settings → API Keys. Choose **Retry** to refresh its status. The app
+   reads it again when practice starts. A missing or inaccessible key stops
+   practice. No other key is tried. Switch off to use the previous separate
+   key. No credentials are copied or removed by switching. Environment-only
+   keys, other providers and practice materials are outside this option. Error messages pass through a redactor.
 2. **Interviewer profile**: editable Markdown files in
    `~/Library/Application Support/MockInterviewer/Profiles/`. The first run
    adds **Generic Technical Screener**, which probes ownership, tradeoffs,
